@@ -1,0 +1,178 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite" // Trocar para "postgresql" ao conectar no PostgreSQL / Supabase
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ESTÁGIO 1: ESTOQUE COZINHA (MATÉRIA-PRIMA)
+// ==========================================
+model Insumo {
+  id                 String   @id @default(cuid())
+  nome               String   @unique
+  categoria          String   // "ACAI_BASE" | "ACOMPANHAMENTO" | "EMBALAGEM" | "OUTROS"
+  unidadeMedida      String   // "ML" | "G" | "UN"
+  estoqueAtual       Float    @default(0)
+  estoqueMinimo      Float    @default(0)
+  valorPago          Float    @default(0) // Último valor pago pelo lote/embalagem (R$)
+  qtdValorPago       Float    @default(1) // Quantidade referente ao valor pago (ex: 10000 ml, 1000 g, 1 un)
+  custoMedioUnitario Float    @default(0) // Custo unitário calculado internamente (valorPago / qtdValorPago)
+  ativo              Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  fichasTecnicas   FichaTecnica[]
+  compras          Compra[]
+  consumosProducao OrdemProducaoInsumo[]
+  movimentacoes    MovimentacaoEstoque[]
+}
+
+model Compra {
+  id                 String   @id @default(cuid())
+  insumoId           String
+  insumo             Insumo   @relation(fields: [insumoId], references: [id])
+  fornecedor         String
+  notaFiscal         String?
+  quantidadeComprada Float    // Na unidade base do insumo (ex: 10000 para 1 caixa de 10L)
+  valorTotal         Float
+  custoUnitario      Float    // valorTotal / quantidadeComprada
+  dataCompra         DateTime @default(now())
+  observacoes        String?
+  createdAt          DateTime @default(now())
+
+  @@index([dataCompra])
+  @@index([insumoId])
+}
+
+// ==========================================
+// ESTÁGIO 2: ESTOQUE LOJA (PRODUTO MANUFATURADO)
+// ==========================================
+model Produto {
+  id            String   @id @default(cuid())
+  nome          String   @unique
+  categoria     String   // "COPO" | "POTE" | "BARCA" | "TIGELA" | "TACA" | "ADICIONAL"
+  volumeMl      Int?
+  precoVenda    Float
+  estoqueAtual  Int      @default(0)
+  estoqueMinimo Int      @default(0)
+  ativo         Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  fichaTecnica   FichaTecnica[]
+  ordensProducao OrdemProducao[]
+  itensVenda     ItemVenda[]
+  movimentacoes  MovimentacaoEstoque[]
+}
+
+// ==========================================
+// ENGENHARIA DE PRODUTO (FICHA TÉCNICA)
+// ==========================================
+model FichaTecnica {
+  id                  String   @id @default(cuid())
+  produtoId           String
+  produto             Produto  @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+  insumoId            String
+  insumo              Insumo   @relation(fields: [insumoId], references: [id])
+  quantidadeConsumida Float    // Consumo líquido por 1 unidade do produto (em ml, g ou un)
+  taxaPerdaPercent    Float    @default(0) // Taxa de quebra/perda operacional (%)
+  insumoPrincipal     Boolean  @default(false) // Insumo-base (ex: Açaí) para cálculo de rendimento teórico
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([produtoId, insumoId])
+}
+
+// ==========================================
+// TRANSFORMAÇÃO: COZINHA -> LOJA
+// ==========================================
+model OrdemProducao {
+  id                      String   @id @default(cuid())
+  codigo                  String   @unique
+  produtoId               String
+  produto                 Produto  @relation(fields: [produtoId], references: [id])
+  operador                String
+  status                  String   @default("CONCLUIDA") // "CONCLUIDA" | "CANCELADA"
+  rendimentoTeorico       Float    // Quantidade que deveria ter rendido
+  quantidadeProduzidaReal Int      // Quantidade efetivamente entregue ao Estoque Loja
+  desvioRendimentoQtd     Float    // real - teorico
+  desvioRendimentoPercent Float    // ((real - teorico) / teorico) * 100
+  custoTotalProducao      Float
+  custoUnitarioReal       Float
+  dataProducao            DateTime @default(now())
+  observacoes             String?
+  createdAt               DateTime @default(now())
+
+  insumosConsumidos OrdemProducaoInsumo[]
+
+  @@index([dataProducao])
+  @@index([produtoId])
+}
+
+model OrdemProducaoInsumo {
+  id                    String        @id @default(cuid())
+  ordemProducaoId       String
+  ordemProducao         OrdemProducao @relation(fields: [ordemProducaoId], references: [id], onDelete: Cascade)
+  insumoId              String
+  insumo                Insumo        @relation(fields: [insumoId], references: [id])
+  quantidadeBaixada     Float
+  custoUnitarioSnapshot Float
+}
+
+// ==========================================
+// VENDAS / PDV (SAÍDA ESTOQUE LOJA)
+// ==========================================
+model Venda {
+  id             String      @id @default(cuid())
+  codigo         String      @unique
+  cliente        String?
+  canal          String      @default("BALCAO") // "BALCAO" | "IFOOD" | "99"
+  formaPagamento String      // "PIX" | "CREDITO" | "DEBITO" | "DINHEIRO"
+  subtotal       Float
+  desconto       Float       @default(0)
+  valorTotal     Float       // Valor Bruto (subtotal - desconto)
+  taxaAppPercent Float       @default(0) // Taxa do aplicativo (%)
+  taxaAppValor   Float       @default(0) // Valor descontado pela plataforma
+  valorLiquido   Float       @default(0) // valorTotal - taxaAppValor
+  dataVenda      DateTime    @default(now())
+  observacoes    String?
+  createdAt      DateTime    @default(now())
+
+  itens ItemVenda[]
+
+  @@index([dataVenda])
+  @@index([canal])
+}
+
+model ItemVenda {
+  id                    String  @id @default(cuid())
+  vendaId               String
+  venda                 Venda   @relation(fields: [vendaId], references: [id], onDelete: Cascade)
+  produtoId             String
+  produto               Produto @relation(fields: [produtoId], references: [id])
+  quantidade            Int
+  precoUnitario         Float
+  custoUnitarioSnapshot Float
+  subtotal              Float
+}
+
+// ==========================================
+// AUDITORIA / KARDEX UNIFICADO
+// ==========================================
+model MovimentacaoEstoque {
+  id         String   @id @default(cuid())
+  estagio    String   // "COZINHA" | "LOJA"
+  tipo       String   // "ENTRADA_COMPRA" | "SAIDA_PRODUCAO" | "ENTRADA_PRODUCAO" | "SAIDA_VENDA" | "AJUSTE"
+  insumoId   String?
+  insumo     Insumo?  @relation(fields: [insumoId], references: [id])
+  produtoId  String?
+  produto    Produto? @relation(fields: [produtoId], references: [id])
+  quantidade Float    // Positivo para entrada, negativo para saída
+  referencia String?  // ID da Compra, OP ou Venda
+  createdAt  DateTime @default(now())
+
+  @@index([estagio, createdAt])
+}
