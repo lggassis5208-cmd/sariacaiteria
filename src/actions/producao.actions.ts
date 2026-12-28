@@ -1,9 +1,12 @@
 "use server";
 
+import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { calcularDesvioOrdemProducao } from "@/lib/production-math";
+import { roundMoney } from "@/lib/money";
+import { getSaoPauloDateParts } from "@/lib/operational-week";
 
 const registrarOrdemProducaoSchema = z.object({
   produtoId: z.string().min(1, "Selecione o produto produzido"),
@@ -34,7 +37,20 @@ export async function registrarOrdemProducaoAction(
   const { produtoId, operador, quantidadeProduzidaReal, observacoes, baixas } =
     parsed.data;
 
-  const baixasValidas = baixas.filter((b) => b.quantidadeBaixada > 0);
+  // Consolida insumos repetidos para evitar contorno de validação de estoque
+  const baixasConsolidadasMap = new Map<string, number>();
+  for (const b of baixas) {
+    if (b.quantidadeBaixada > 0) {
+      baixasConsolidadasMap.set(
+        b.insumoId,
+        Number(((baixasConsolidadasMap.get(b.insumoId) ?? 0) + b.quantidadeBaixada).toFixed(4))
+      );
+    }
+  }
+  const baixasValidas = Array.from(baixasConsolidadasMap.entries()).map(
+    ([insumoId, quantidadeBaixada]) => ({ insumoId, quantidadeBaixada })
+  );
+
   if (baixasValidas.length === 0) {
     return {
       ok: false,
@@ -99,9 +115,9 @@ export async function registrarOrdemProducaoAction(
         quantidadeProduzidaReal
       );
 
-      const countOps = await tx.ordemProducao.count();
-      const ano = new Date().getFullYear();
-      const codigo = `OP-${ano}-${String(countOps + 1).padStart(4, "0")}`;
+      const ano = getSaoPauloDateParts(new Date()).year;
+      const sufixo = crypto.randomBytes(3).toString("hex").toUpperCase();
+      const codigo = `OP-${ano}-${sufixo}`;
 
       const ordem = await tx.ordemProducao.create({
         data: {
@@ -113,9 +129,9 @@ export async function registrarOrdemProducaoAction(
           quantidadeProduzidaReal,
           desvioRendimentoQtd: calculo.desvioQtd,
           desvioRendimentoPercent: calculo.desvioPercent,
-          custoTotalProducao: Number(custoTotalProducao.toFixed(2)),
+          custoTotalProducao: roundMoney(custoTotalProducao),
           custoUnitarioReal: Number(
-            (custoTotalProducao / quantidadeProduzidaReal).toFixed(4)
+            (roundMoney(custoTotalProducao) / quantidadeProduzidaReal).toFixed(4)
           ),
           observacoes: observacoes || null,
           insumosConsumidos: {
@@ -124,12 +140,18 @@ export async function registrarOrdemProducaoAction(
         },
       });
 
-      // Baixa Estágio 1 (Estoque Cozinha)
+      // Baixa atômica Estágio 1 (Estoque Cozinha) garantindo não ficar negativo
       for (const baixa of baixasComCusto) {
-        await tx.insumo.update({
-          where: { id: baixa.insumoId },
+        const resUpdate = await tx.insumo.updateMany({
+          where: {
+            id: baixa.insumoId,
+            estoqueAtual: { gte: baixa.quantidadeBaixada },
+          },
           data: { estoqueAtual: { decrement: baixa.quantidadeBaixada } },
         });
+        if (resUpdate.count === 0) {
+          throw new Error("Estoque insuficiente na Cozinha durante a baixa da produção.");
+        }
         await tx.movimentacaoEstoque.create({
           data: {
             estagio: "COZINHA",
@@ -190,17 +212,19 @@ export async function cancelarOrdemProducaoAction(ordemId: string) {
         throw new Error("Esta Ordem de Produção já foi estornada/cancelada.");
       }
 
-      if (ordem.produto.estoqueAtual < ordem.quantidadeProduzidaReal) {
-        throw new Error(
-          `Não é possível estornar ${ordem.codigo}: o estoque atual de "${ordem.produto.nome}" (${ordem.produto.estoqueAtual} un) é menor que o produzido (${ordem.quantidadeProduzidaReal} un).`
-        );
-      }
-
-      // Estorna entrada na Loja
-      await tx.produto.update({
-        where: { id: ordem.produtoId },
+      // Estorna entrada na Loja com trava atômica contra saldo negativo
+      const resEstorno = await tx.produto.updateMany({
+        where: {
+          id: ordem.produtoId,
+          estoqueAtual: { gte: ordem.quantidadeProduzidaReal },
+        },
         data: { estoqueAtual: { decrement: ordem.quantidadeProduzidaReal } },
       });
+      if (resEstorno.count === 0) {
+        throw new Error(
+          `Não é possível estornar ${ordem.codigo}: o estoque atual de "${ordem.produto.nome}" é menor que o produzido (${ordem.quantidadeProduzidaReal} un).`
+        );
+      }
       await tx.movimentacaoEstoque.create({
         data: {
           estagio: "LOJA",

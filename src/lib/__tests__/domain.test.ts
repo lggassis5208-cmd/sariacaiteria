@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
+  buildSaoPauloDate,
   getOperationalWeekRange,
+  getSaoPauloDateParts,
   isDateInOperationalWeek,
   shiftOperationalWeek,
 } from "../operational-week";
@@ -10,49 +12,48 @@ import {
   calcularRendimentoLote,
 } from "../production-math";
 import { buildPeriodBuckets, getReportPeriodRange } from "../report-periods";
+import { addMoney, mulMoney, percentOfMoney, subMoney } from "../money";
+import { buildChannelBreakdown } from "../channel-breakdown";
 
 function runTests() {
-  // 1. Semana Operacional: Quinta 00:00 até Quarta 23:59:59.999
+  // 1. Semana Operacional em America/Sao_Paulo: Quinta 00:00 até Quarta 23:59:59.999
   // 2026-12-24 é uma Quinta-feira
-  const thursday = new Date(2026, 11, 24, 0, 0, 0, 0);
-  assert.equal(thursday.getDay(), 4, "24/12/2026 deve ser quinta-feira");
+  const thursday = buildSaoPauloDate(2026, 12, 24, "start");
+  assert.equal(getSaoPauloDateParts(thursday).weekday, 4, "24/12/2026 deve ser quinta-feira");
 
   const weekFromThu = getOperationalWeekRange(thursday);
-  assert.equal(weekFromThu.start.getDay(), 4, "Início deve ser Quinta-feira");
-  assert.equal(weekFromThu.start.getDate(), 24);
-  assert.equal(weekFromThu.start.getHours(), 0);
-  assert.equal(weekFromThu.start.getMinutes(), 0);
+  assert.equal(getSaoPauloDateParts(weekFromThu.start).weekday, 4, "Início deve ser Quinta-feira");
+  assert.equal(getSaoPauloDateParts(weekFromThu.start).day, 24);
 
-  assert.equal(weekFromThu.end.getDay(), 3, "Fim deve ser Quarta-feira");
-  assert.equal(weekFromThu.end.getDate(), 30);
-  assert.equal(weekFromThu.end.getHours(), 23);
-  assert.equal(weekFromThu.end.getMinutes(), 59);
-  assert.equal(weekFromThu.end.getSeconds(), 59);
+  assert.equal(getSaoPauloDateParts(weekFromThu.end).weekday, 3, "Fim deve ser Quarta-feira");
+  assert.equal(getSaoPauloDateParts(weekFromThu.end).day, 30);
 
-  // Quarta-feira às 23:59 ainda pertence à mesma semana operacional
-  const wednesdayNight = new Date(2026, 11, 30, 23, 59, 0, 0);
+  // Quarta-feira às 23:30 em Brasília = Quinta-feira 02:30 UTC! Deve permanecer na semana de 24/12–30/12.
+  const wednesdayLateNightUtc = new Date("2026-12-31T02:30:00.000Z");
   assert.equal(
-    isDateInOperationalWeek(wednesdayNight, thursday),
+    isDateInOperationalWeek(wednesdayLateNightUtc, thursday),
     true,
-    "Quarta 23:59 deve pertencer à semana aberta na quinta anterior"
+    "Quarta 23:30 BRT (02:30Z) deve pertencer à semana de 24/12–30/12"
   );
 
-  // Quarta-feira deve resolver para a quinta-feira 6 dias antes
-  const weekFromWed = getOperationalWeekRange(wednesdayNight);
-  assert.equal(weekFromWed.isoStart, weekFromThu.isoStart);
-
-  // Próxima quinta-feira às 00:00 já abre nova semana operacional
-  const nextThursday = new Date(2026, 11, 31, 0, 0, 0, 0);
+  // Quinta-feira às 00:01 em Brasília = Quinta-feira 03:01 UTC -> já abre nova semana operacional
+  const nextThursdayBrt = new Date("2026-12-31T03:01:00.000Z");
   assert.equal(
-    isDateInOperationalWeek(nextThursday, thursday),
+    isDateInOperationalWeek(nextThursdayBrt, thursday),
     false,
-    "Próxima quinta 00:00 deve iniciar nova semana"
+    "Quinta 00:01 BRT (03:01Z) deve iniciar nova semana"
   );
 
   // Deslocamento de semana
   const prevWeek = shiftOperationalWeek(thursday, -1);
-  assert.equal(prevWeek.start.getDate(), 17);
-  assert.equal(prevWeek.end.getDate(), 23);
+  assert.equal(getSaoPauloDateParts(prevWeek.start).day, 17);
+  assert.equal(getSaoPauloDateParts(prevWeek.end).day, 23);
+
+  // 1b. Aritmética monetária sem erro de arredondamento
+  assert.equal(addMoney(0.1, 0.2), 0.3);
+  assert.equal(mulMoney(21.99, 3), 65.97);
+  assert.equal(percentOfMoney(136.0, 12), 16.32);
+  assert.equal(subMoney(136.0, 16.32), 119.68);
 
   // 2. Engenharia de Produto e Rendimento Teórico
   // Copo 300ml com 5% de perda -> consumo bruto = 315ml -> 1 caixa de 10.000ml gera até 31 copos
@@ -98,32 +99,96 @@ function runTests() {
   assert.ok(desvioEficiente.desvioPercent > 0);
 
   // 4. Motor de Relatórios: Diário, Semanal (Qui-Qua), Mensal, Trimestral e Semestral
-  const ref = new Date(2026, 11, 24, 15, 0, 0, 0); // 24/12/2026 (Qui)
+  const ref = buildSaoPauloDate(2026, 12, 24, "noon"); // 24/12/2026 (Qui)
   const diario = getReportPeriodRange("DIARIO", ref);
-  assert.equal(diario.start.getDate(), 24);
-  assert.equal(diario.end.getDate(), 24);
+  assert.equal(getSaoPauloDateParts(diario.start).day, 24);
+  assert.equal(getSaoPauloDateParts(diario.end).day, 24);
   assert.equal(buildPeriodBuckets(diario).length, 4);
 
   const semanal = getReportPeriodRange("SEMANAL", ref);
-  assert.equal(semanal.start.getDay(), 4);
-  assert.equal(semanal.end.getDay(), 3);
+  assert.equal(getSaoPauloDateParts(semanal.start).weekday, 4);
+  assert.equal(getSaoPauloDateParts(semanal.end).weekday, 3);
   assert.equal(buildPeriodBuckets(semanal).length, 7);
 
   const mensal = getReportPeriodRange("MENSAL", ref);
-  assert.equal(mensal.start.getDate(), 1);
-  assert.equal(mensal.end.getDate(), 31);
+  assert.equal(getSaoPauloDateParts(mensal.start).day, 1);
+  assert.equal(getSaoPauloDateParts(mensal.end).day, 31);
 
   const trimestral = getReportPeriodRange("TRIMESTRAL", ref);
-  assert.equal(trimestral.start.getMonth(), 9); // Outubro (Q4)
-  assert.equal(trimestral.end.getMonth(), 11); // Dezembro
+  assert.equal(getSaoPauloDateParts(trimestral.start).month, 10); // Outubro (Q4)
+  assert.equal(getSaoPauloDateParts(trimestral.end).month, 12); // Dezembro
   assert.equal(buildPeriodBuckets(trimestral).length, 3);
 
   const semestral = getReportPeriodRange("SEMESTRAL", ref);
-  assert.equal(semestral.start.getMonth(), 6); // Julho (S2)
-  assert.equal(semestral.end.getMonth(), 11); // Dezembro
+  assert.equal(getSaoPauloDateParts(semestral.start).month, 7); // Julho (S2)
+  assert.equal(getSaoPauloDateParts(semestral.end).month, 12); // Dezembro
   assert.equal(buildPeriodBuckets(semestral).length, 6);
 
-  console.log("✅ Todos os testes de domínio (Semana Operacional Qui–Qua, Períodos de Relatório e Produção) passaram!");
+  // 5. Detalhamento por Canal (itens vendidos + insumos da ficha técnica + complementos)
+  const breakdownIfood = buildChannelBreakdown(
+    [
+      {
+        canal: "IFOOD",
+        valorTotal: 43.98,
+        taxaAppValor: 5.28,
+        valorLiquido: 38.7,
+        itens: [
+          {
+            produtoId: "copo300",
+            quantidade: 2,
+            subtotal: 43.98,
+            produto: {
+              nome: "Copo Sari 300ml",
+              categoria: "COPO",
+              fichaTecnica: [
+                {
+                  insumoId: "acai",
+                  quantidadeConsumida: 300,
+                  taxaPerdaPercent: 5, // 315ml por copo -> 630ml para 2 copos
+                  insumo: {
+                    nome: "Açaí Tradicional",
+                    categoria: "ACAI_BASE",
+                    unidadeMedida: "ML",
+                    custoMedioUnitario: 0.0155,
+                  },
+                },
+              ],
+            },
+            complementos: [
+              {
+                insumoId: "nutella",
+                quantidade: 30,
+                complemento: {
+                  insumo: {
+                    nome: "Nutella",
+                    categoria: "ACOMPANHAMENTO",
+                    unidadeMedida: "G",
+                    custoMedioUnitario: 0.115,
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        canal: "IFOOD",
+        valorTotal: 100,
+        taxaAppValor: 12,
+        valorLiquido: 88,
+        itens: [], // fechamento consolidado
+      },
+    ],
+    "IFOOD"
+  );
+  assert.equal(breakdownIfood.pedidos, 2);
+  assert.equal(breakdownIfood.pedidosSemItens, 1);
+  assert.equal(breakdownIfood.totalUnidadesVendidas, 2);
+  assert.equal(breakdownIfood.itensVendidos[0]?.quantidade, 2);
+  assert.equal(breakdownIfood.insumosUsados.find((i) => i.insumoId === "acai")?.quantidadeUsada, 630);
+  assert.equal(breakdownIfood.insumosUsados.find((i) => i.insumoId === "nutella")?.quantidadeUsada, 30);
+
+  console.log("✅ Todos os testes de domínio (Fuso SP, Centavos, Semana Qui–Qua, Períodos, Produção e Canais) passaram!");
 }
 
 runTests();

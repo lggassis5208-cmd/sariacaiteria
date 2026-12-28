@@ -9,6 +9,7 @@ import {
   Package,
   ShoppingBag,
   ShoppingCart,
+  Wallet,
   X,
   AlertTriangle,
   Cherry,
@@ -19,6 +20,7 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/vendas", label: "Vendas", icon: ShoppingCart },
+  { href: "/caixa", label: "Caixa", icon: Wallet },
   { href: "/compras", label: "Compras", icon: ShoppingBag },
   { href: "/estoque", label: "Estoque", icon: Package },
   { href: "/producao", label: "Produção", icon: Factory },

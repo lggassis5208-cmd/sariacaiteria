@@ -10,7 +10,8 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
-    "test:domain": "tsx src/lib/__tests__/domain.test.ts"
+    "test:domain": "tsx src/lib/__tests__/domain.test.ts",
+    "test:cycle": "tsx src/lib/__tests__/cycle.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.16.0",

@@ -28,6 +28,7 @@ model Insumo {
   compras          Compra[]
   consumosProducao OrdemProducaoInsumo[]
   movimentacoes    MovimentacaoEstoque[]
+  complementos     Complemento[]
 }
 
 model Compra {
@@ -58,6 +59,7 @@ model Produto {
   precoVenda    Float
   estoqueAtual  Int      @default(0)
   estoqueMinimo Int      @default(0)
+  complementosGratis Int @default(0)
   ativo         Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -128,8 +130,9 @@ model OrdemProducaoInsumo {
 model Venda {
   id             String      @id @default(cuid())
   codigo         String      @unique
+  status         String      @default("CONCLUIDA") // "CONCLUIDA" | "CANCELADA"
   cliente        String?
-  canal          String      @default("BALCAO") // "BALCAO" | "IFOOD" | "99"
+  canal          String      @default("BALCAO") // "BALCAO" | "IFOOD" | "LOJA_99_1" | "LOJA_99_2"
   formaPagamento String      // "PIX" | "CREDITO" | "DEBITO" | "DINHEIRO"
   subtotal       Float
   desconto       Float       @default(0)
@@ -145,6 +148,7 @@ model Venda {
 
   @@index([dataVenda])
   @@index([canal])
+  @@index([status])
 }
 
 model ItemVenda {
@@ -157,6 +161,31 @@ model ItemVenda {
   precoUnitario         Float
   custoUnitarioSnapshot Float
   subtotal              Float
+  complementos          ItemVendaComplemento[]
+}
+
+model Complemento {
+  id         String  @id @default(cuid())
+  nome       String  @unique
+  insumoId   String
+  insumo     Insumo  @relation(fields: [insumoId], references: [id])
+  quantidade Float   // consumo por porção, na unidade do insumo
+  precoExtra Float
+  premium    Boolean @default(false) // premium é sempre cobrado
+  ativo      Boolean @default(true)
+
+  usos ItemVendaComplemento[]
+}
+
+model ItemVendaComplemento {
+  id            String      @id @default(cuid())
+  itemVendaId   String
+  itemVenda     ItemVenda   @relation(fields: [itemVendaId], references: [id], onDelete: Cascade)
+  complementoId String
+  complemento   Complemento @relation(fields: [complementoId], references: [id])
+  insumoId      String      // cópia, para o estorno devolver o que saiu
+  quantidade    Float       // total baixado do insumo
+  valorCobrado  Float       // total cobrado por este complemento
 }
 
 // ==========================================
@@ -175,4 +204,56 @@ model MovimentacaoEstoque {
   createdAt  DateTime @default(now())
 
   @@index([estagio, createdAt])
+}
+
+// ==========================================
+// CAIXA DIÁRIO (1 CAIXA POR DIA, SEM TROCA DE TURNO)
+// ==========================================
+model CaixaSessao {
+  id                    String    @id @default(cuid())
+  dataReferencia        String    @unique // "YYYY-MM-DD" em America/Sao_Paulo
+  operadorAbertura      String
+  operadorFechamento    String?
+  status                String    @default("ABERTO") // "ABERTO" | "FECHADO"
+  valorAbertura         Float     // Fundo de troco inicial em dinheiro
+  valorEsperadoDinheiro Float?    // Gravado no fechamento
+  valorContadoDinheiro  Float?    // Contagem física da gaveta no fechamento
+  diferencaDinheiro     Float?    // contado - esperado
+  abertoEm              DateTime  @default(now())
+  fechadoEm             DateTime?
+  observacoes           String?
+
+  movimentos            MovimentoCaixa[]
+  despesas              Despesa[]
+
+  @@index([status])
+}
+
+model MovimentoCaixa {
+  id            String      @id @default(cuid())
+  caixaSessaoId String
+  caixaSessao   CaixaSessao @relation(fields: [caixaSessaoId], references: [id], onDelete: Cascade)
+  tipo          String      // "SANGRIA" | "SUPRIMENTO"
+  valor         Float
+  motivo        String
+  criadoEm      DateTime    @default(now())
+
+  @@index([caixaSessaoId])
+}
+
+model Despesa {
+  id             String       @id @default(cuid())
+  descricao      String
+  categoria      String       // "ALUGUEL" | "ENERGIA_AGUA" | "EQUIPE" | "MOTOBOY" | "MANUTENCAO" | "OUTROS"
+  valor          Float
+  formaPagamento String       // "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "BOLETO"
+  saiuDoCaixa    Boolean      @default(false) // true se paga com dinheiro da gaveta
+  caixaSessaoId  String?
+  caixaSessao    CaixaSessao? @relation(fields: [caixaSessaoId], references: [id])
+  dataDespesa    DateTime     @default(now())
+  observacoes    String?
+  createdAt      DateTime     @default(now())
+
+  @@index([dataDespesa])
+  @@index([caixaSessaoId])
 }

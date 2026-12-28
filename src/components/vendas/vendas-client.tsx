@@ -12,6 +12,8 @@ import {
   FileSpreadsheet,
   Search,
   Store,
+  Sparkles,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -25,7 +27,19 @@ import {
   getCanalConfig,
   type CanalVenda,
 } from "@/lib/sales-channels";
-import { formatBRL, formatDateTimeBR, formatNumber } from "@/lib/formatters";
+import { cobrarComplementos } from "@/lib/complementos";
+import {
+  addMoney,
+  mulMoney,
+  percentOfMoney,
+  subMoney,
+} from "@/lib/money";
+import {
+  formatBRL,
+  formatDateTimeBR,
+  formatNumber,
+  formatUnidade,
+} from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -50,12 +64,33 @@ interface ProdutoPdv {
   nome: string;
   categoria: string;
   precoVenda: number;
+  complementosGratis: number;
   estoqueAtual: number;
+}
+
+interface ComplementoPdv {
+  id: string;
+  nome: string;
+  quantidade: number;
+  precoExtra: number;
+  premium: boolean;
+  insumo: {
+    unidadeMedida: string;
+    estoqueAtual: number;
+  };
+}
+
+interface CartLine {
+  key: string;
+  produtoId: string;
+  quantidade: number;
+  complementoIds: string[];
 }
 
 interface VendaRow {
   id: string;
   codigo: string;
+  status: string;
   cliente: string | null;
   canal: string;
   formaPagamento: string;
@@ -64,7 +99,15 @@ interface VendaRow {
   taxaAppValor: number;
   valorLiquido: number;
   dataVenda: string;
-  itens: Array<{ quantidade: number; produto: { nome: string } }>;
+  itens: Array<{
+    quantidade: number;
+    produto: { nome: string };
+    complementos: Array<{
+      id: string;
+      valorCobrado: number;
+      complemento: { nome: string; premium: boolean };
+    }>;
+  }>;
 }
 
 interface CsvPreviewRow {
@@ -88,12 +131,19 @@ const CATEGORIA_FILTROS = [
   { value: "ADICIONAL", label: "Adicionais" },
 ];
 
+function makeLineKey(produtoId: string, complementoIds: string[]): string {
+  const sorted = [...complementoIds].sort();
+  return `${produtoId}::${sorted.join(",")}`;
+}
+
 export function VendasClient({
   produtos,
+  complementos,
   vendas,
   weekLabel,
 }: {
   produtos: ProdutoPdv[];
+  complementos: ComplementoPdv[];
   vendas: VendaRow[];
   weekLabel: string;
 }) {
@@ -104,16 +154,22 @@ export function VendasClient({
   const [categoriaFiltro, setCategoriaFiltro] = useState("TODOS");
   const [busca, setBusca] = useState("");
 
-  // Carrinho PDV
-  const [cart, setCart] = useState<Record<string, number>>({});
+  // Carrinho por linha (cada combinação de complementos é uma linha própria)
+  const [cartLines, setCartLines] = useState<CartLine[]>([]);
   const [cliente, setCliente] = useState("");
   const [canal, setCanal] = useState<CanalVenda>("BALCAO");
   const [taxaAppPercent, setTaxaAppPercent] = useState("0");
   const [formaPagamento, setFormaPagamento] = useState("PIX");
   const [desconto, setDesconto] = useState("0");
 
+  // Modal de seleção de complementos
+  const [pickingProduto, setPickingProduto] = useState<ProdutoPdv | null>(null);
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+
   // Fechamento manual de conta Delivery
-  const [fecCanal, setFecCanal] = useState<"IFOOD" | "LOJA_99_1" | "LOJA_99_2">("IFOOD");
+  const [fecCanal, setFecCanal] = useState<"IFOOD" | "LOJA_99_1" | "LOJA_99_2">(
+    "IFOOD"
+  );
   const [fecDescricao, setFecDescricao] = useState("");
   const [fecBruto, setFecBruto] = useState("");
   const [fecTaxa, setFecTaxa] = useState("12");
@@ -121,6 +177,11 @@ export function VendasClient({
 
   // Importação CSV
   const [csvRows, setCsvRows] = useState<CsvPreviewRow[]>([]);
+
+  const compMap = useMemo(
+    () => new Map(complementos.map((c) => [c.id, c])),
+    [complementos]
+  );
 
   const produtosFiltrados = useMemo(() => {
     return produtos.filter((p) => {
@@ -133,60 +194,145 @@ export function VendasClient({
     });
   }, [produtos, categoriaFiltro, busca]);
 
+  function getTotalProdutoNoCarrinho(produtoId: string): number {
+    return cartLines
+      .filter((l) => l.produtoId === produtoId)
+      .reduce((acc, l) => acc + l.quantidade, 0);
+  }
+
+  function addLineToCart(produto: ProdutoPdv, complementoIds: string[]) {
+    const jaNoCarrinho = getTotalProdutoNoCarrinho(produto.id);
+    if (jaNoCarrinho >= produto.estoqueAtual) {
+      toast.warning(
+        `Limite do Estoque Loja atingido para "${produto.nome}" (${produto.estoqueAtual} un).`
+      );
+      return;
+    }
+
+    const key = makeLineKey(produto.id, complementoIds);
+    setCartLines((prev) => {
+      const idx = prev.findIndex((l) => l.key === key);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantidade: next[idx].quantidade + 1 };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          key,
+          produtoId: produto.id,
+          quantidade: 1,
+          complementoIds: [...complementoIds],
+        },
+      ];
+    });
+  }
+
+  function handleProductCardClick(p: ProdutoPdv) {
+    if (p.estoqueAtual <= 0) return;
+    if (complementos.length > 0 && p.categoria !== "ADICIONAL" && p.categoria !== "COMBO") {
+      setPickingProduto(p);
+      setPickedIds([]);
+    } else {
+      addLineToCart(p, []);
+    }
+  }
+
+  function incrementLine(key: string) {
+    const line = cartLines.find((l) => l.key === key);
+    if (!line) return;
+    const prod = produtos.find((p) => p.id === line.produtoId);
+    if (!prod) return;
+    addLineToCart(prod, line.complementoIds);
+  }
+
+  function decrementLine(key: string) {
+    setCartLines((prev) =>
+      prev
+        .map((l) =>
+          l.key === key ? { ...l, quantidade: l.quantidade - 1 } : l
+        )
+        .filter((l) => l.quantidade > 0)
+    );
+  }
+
+  function removeLine(key: string) {
+    setCartLines((prev) => prev.filter((l) => l.key !== key));
+  }
+
+  // Cálculo em tempo real do modal de complementos
+  const pickingPreview = useMemo(() => {
+    if (!pickingProduto) return null;
+    const itens = pickedIds
+      .map((id) => compMap.get(id))
+      .filter((c): c is ComplementoPdv => Boolean(c));
+    const cobrados = cobrarComplementos(itens, pickingProduto.complementosGratis);
+    const gratisUsados = cobrados.filter((v) => v === 0).length;
+    const totalExtras = addMoney(0, ...cobrados);
+    const precoFinalUnit = addMoney(pickingProduto.precoVenda, totalExtras);
+    return {
+      itens,
+      cobrados,
+      gratisUsados,
+      totalExtras,
+      precoFinalUnit,
+    };
+  }, [pickingProduto, pickedIds, compMap]);
+
+  function handleConfirmPicking() {
+    if (!pickingProduto) return;
+    addLineToCart(pickingProduto, pickedIds);
+    setPickingProduto(null);
+    setPickedIds([]);
+  }
+
   function handleSelectCanal(novoCanal: CanalVenda) {
     setCanal(novoCanal);
     const cfg = getCanalConfig(novoCanal);
     setTaxaAppPercent(String(cfg.defaultTax));
   }
 
-  function addItem(produtoId: string, maxEstoque: number) {
-    setCart((prev) => {
-      const current = prev[produtoId] ?? 0;
-      if (current >= maxEstoque) {
-        toast.warning("Limite do Estoque Loja atingido para este produto.");
-        return prev;
-      }
-      return { ...prev, [produtoId]: current + 1 };
-    });
-  }
+  // Linhas enriquecidas do carrinho com cálculo real via cobrarComplementos
+  const cartView = useMemo(() => {
+    return cartLines
+      .map((line) => {
+        const produto = produtos.find((p) => p.id === line.produtoId);
+        if (!produto) return null;
+        const comps = line.complementoIds
+          .map((id) => compMap.get(id))
+          .filter((c): c is ComplementoPdv => Boolean(c));
+        const cobrados = cobrarComplementos(comps, produto.complementosGratis);
+        const precoUnitario = addMoney(produto.precoVenda, ...cobrados);
+        const lineSubtotal = mulMoney(precoUnitario, line.quantidade);
+        return {
+          ...line,
+          produto,
+          comps,
+          cobrados,
+          precoUnitario,
+          lineSubtotal,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [cartLines, produtos, compMap]);
 
-  function decrementItem(produtoId: string) {
-    setCart((prev) => {
-      const current = prev[produtoId] ?? 0;
-      if (current <= 1) {
-        const copy = { ...prev };
-        delete copy[produtoId];
-        return copy;
-      }
-      return { ...prev, [produtoId]: current - 1 };
-    });
-  }
-
-  const cartItems = Object.entries(cart)
-    .map(([produtoId, quantidade]) => {
-      const produto = produtos.find((p) => p.id === produtoId);
-      return produto ? { produto, quantidade } : null;
-    })
-    .filter((x): x is { produto: ProdutoPdv; quantidade: number } => x !== null);
-
-  const subtotal = cartItems.reduce(
-    (acc, item) => acc + item.produto.precoVenda * item.quantidade,
-    0
-  );
-  const valorBruto = Math.max(0, Number((subtotal - Number(desconto || 0)).toFixed(2)));
-  const taxaEfetiva = canal === "BALCAO" ? 0 : Math.max(0, Number(taxaAppPercent || 0));
-  const taxaAppValor = Number(((valorBruto * taxaEfetiva) / 100).toFixed(2));
-  const valorLiquido = Math.max(0, Number((valorBruto - taxaAppValor).toFixed(2)));
+  const subtotal = addMoney(0, ...cartView.map((i) => i.lineSubtotal));
+  const valorBruto = Math.max(0, subMoney(subtotal, Number(desconto || 0)));
+  const taxaEfetiva =
+    canal === "BALCAO" ? 0 : Math.max(0, Number(taxaAppPercent || 0));
+  const taxaAppValor = percentOfMoney(valorBruto, taxaEfetiva);
+  const valorLiquido = Math.max(0, subMoney(valorBruto, taxaAppValor));
 
   // Preview fechamento manual
   const fecBrutoNum = Number(fecBruto || 0);
   const fecTaxaNum = Number(fecTaxa || 0);
-  const fecTaxaValor = Number(((fecBrutoNum * fecTaxaNum) / 100).toFixed(2));
-  const fecLiquido = Math.max(0, Number((fecBrutoNum - fecTaxaValor).toFixed(2)));
+  const fecTaxaValor = percentOfMoney(fecBrutoNum, fecTaxaNum);
+  const fecLiquido = Math.max(0, subMoney(fecBrutoNum, fecTaxaValor));
 
   function handleFinalizarVenda(e: React.FormEvent) {
     e.preventDefault();
-    if (cartItems.length === 0) {
+    if (cartView.length === 0) {
       toast.error("Toque nos produtos para adicionar ao pedido.");
       return;
     }
@@ -195,17 +341,22 @@ export function VendasClient({
       const res = await registrarVendaAction({
         cliente: cliente || "Consumidor Balcão",
         canal,
-        formaPagamento: formaPagamento as "PIX" | "CREDITO" | "DEBITO" | "DINHEIRO",
+        formaPagamento: formaPagamento as
+          | "PIX"
+          | "CREDITO"
+          | "DEBITO"
+          | "DINHEIRO",
         desconto: Number(desconto || 0),
         taxaAppPercent: taxaEfetiva,
-        itens: cartItems.map((i) => ({
-          produtoId: i.produto.id,
-          quantidade: i.quantidade,
+        itens: cartView.map((l) => ({
+          produtoId: l.produtoId,
+          quantidade: l.quantidade,
+          complementoIds: l.complementoIds,
         })),
       });
       if (res.ok) {
-        toast.success(`Venda ${res.codigo} lançada! Estoque Loja atualizado.`);
-        setCart({});
+        toast.success(`Venda ${res.codigo} lançada! Estoques atualizados.`);
+        setCartLines([]);
         setCliente("");
         setDesconto("0");
       } else {
@@ -249,8 +400,9 @@ export function VendasClient({
 
       const parsed: CsvPreviewRow[] = [];
       for (let i = 0; i < lines.length; i++) {
-        const cols = lines[i].split(/[;,]/).map((c) => c.trim().replace(/^"|"$/g, ""));
-        // Pula cabeçalho
+        const cols = lines[i]
+          .split(/[;,]/)
+          .map((c) => c.trim().replace(/^"|"$/g, ""));
         if (i === 0 && cols[0].toLowerCase().includes("canal")) continue;
         if (cols.length < 3) continue;
 
@@ -266,7 +418,12 @@ export function VendasClient({
 
         const descricao = cols[1] || `Fechamento ${canalVal}`;
         const bruto = Number(cols[2].replace(",", "."));
-        const taxa = Number((cols[3] ?? String(getCanalConfig(canalVal).defaultTax)).replace(",", "."));
+        const taxa = Number(
+          (cols[3] ?? String(getCanalConfig(canalVal).defaultTax)).replace(
+            ",",
+            "."
+          )
+        );
         const dataVenda = cols[4] || undefined;
 
         if (!Number.isNaN(bruto) && bruto > 0) {
@@ -282,7 +439,9 @@ export function VendasClient({
       }
 
       if (parsed.length === 0) {
-        toast.error("Nenhuma linha válida encontrada. Use o formato: canal;descricao;valor_bruto;taxa_percent;data(YYYY-MM-DD)");
+        toast.error(
+          "Nenhuma linha válida encontrada. Use o formato: canal;descricao;valor_bruto;taxa_percent;data(YYYY-MM-DD)"
+        );
       } else {
         setCsvRows(parsed);
         toast.success(`${parsed.length} lançamento(s) lidos do CSV!`);
@@ -330,7 +489,7 @@ export function VendasClient({
 
   return (
     <div className="space-y-6">
-      {/* Seletor de Modo: PDV Rápido vs. Fechamento / Importar CSV Delivery */}
+      {/* Seletor de Modo */}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -354,14 +513,14 @@ export function VendasClient({
 
       {modo === "pdv" ? (
         <div className="grid gap-6 lg:grid-cols-12">
-          {/* Cardápio com Botões Grandes */}
+          {/* Cardápio */}
           <Card className="lg:col-span-7">
             <CardHeader className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <CardTitle className="text-base">Cardápio Sari Açaí</CardTitle>
                   <CardDescription>
-                    Toque no produto para adicionar ao pedido
+                    Toque no produto para escolher complementos ou clique em &quot;+ Rápido&quot;
                   </CardDescription>
                 </div>
                 <div className="relative w-full sm:w-56">
@@ -396,29 +555,42 @@ export function VendasClient({
             <CardContent>
               <div className="grid gap-3 sm:grid-cols-2 max-h-[540px] overflow-y-auto pr-1">
                 {produtosFiltrados.map((p) => {
-                  const noCarrinho = cart[p.id] ?? 0;
+                  const qtdNoCarrinho = getTotalProdutoNoCarrinho(p.id);
                   const semEstoque = p.estoqueAtual <= 0;
+                  const podeEscolherComp =
+                    complementos.length > 0 &&
+                    p.categoria !== "ADICIONAL" &&
+                    p.categoria !== "COMBO";
+
                   return (
                     <div
                       key={p.id}
-                      onClick={() => !semEstoque && addItem(p.id, p.estoqueAtual)}
+                      onClick={() => handleProductCardClick(p)}
                       className={`flex flex-col justify-between rounded-xl border p-4 transition-all select-none ${
                         semEstoque
                           ? "opacity-50 cursor-not-allowed border-slate-200 bg-slate-50"
-                          : noCarrinho > 0
+                          : qtdNoCarrinho > 0
                             ? "cursor-pointer border-purple-500 bg-purple-50/70 shadow-xs"
                             : "cursor-pointer border-slate-200 bg-white hover:border-purple-300 hover:shadow-xs"
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-bold text-slate-900 text-sm leading-snug">
-                          {p.nome}
-                        </p>
+                        <div>
+                          <p className="font-bold text-slate-900 text-sm leading-snug">
+                            {p.nome}
+                          </p>
+                          {p.complementosGratis > 0 && (
+                            <span className="text-[11px] font-semibold text-purple-700">
+                              Até {p.complementosGratis} grátis
+                            </span>
+                          )}
+                        </div>
                         <Badge variant={semEstoque ? "destructive" : "secondary"}>
                           {p.estoqueAtual} un
                         </Badge>
                       </div>
-                      <div className="mt-3 flex items-center justify-between">
+
+                      <div className="mt-3 flex items-center justify-between gap-2">
                         <span className="text-lg font-extrabold text-purple-900">
                           {formatBRL(p.precoVenda)}
                         </span>
@@ -426,40 +598,29 @@ export function VendasClient({
                           className="flex items-center gap-1.5"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {noCarrinho > 0 ? (
-                            <>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon"
-                                className="h-8 w-8"
-                                onClick={() => decrementItem(p.id)}
-                              >
-                                <Minus className="h-4 w-4" />
-                              </Button>
-                              <span className="w-6 text-center text-sm font-extrabold text-purple-900">
-                                {noCarrinho}
-                              </span>
-                              <Button
-                                type="button"
-                                size="icon"
-                                className="h-8 w-8"
-                                onClick={() => addItem(p.id, p.estoqueAtual)}
-                              >
-                                <Plus className="h-4 w-4" />
-                              </Button>
-                            </>
-                          ) : (
+                          {podeEscolherComp && (
                             <Button
                               type="button"
+                              variant="outline"
                               size="sm"
                               disabled={semEstoque}
-                              onClick={() => addItem(p.id, p.estoqueAtual)}
+                              onClick={() => handleProductCardClick(p)}
+                              className="h-8 text-xs"
                             >
-                              <Plus className="h-4 w-4" />
-                              Add
+                              <Sparkles className="h-3.5 w-3.5 text-purple-700" />
+                              Montar
                             </Button>
                           )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={semEstoque}
+                            onClick={() => addLineToCart(p, [])}
+                            className="h-8 text-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Rápido
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -469,7 +630,7 @@ export function VendasClient({
             </CardContent>
           </Card>
 
-          {/* Resumo do Pedido + 4 Canais Oficiais */}
+          {/* Resumo do Pedido */}
           <Card className="lg:col-span-5">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -506,37 +667,64 @@ export function VendasClient({
                   </div>
                 </div>
 
-                {cartItems.length === 0 ? (
+                {cartView.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-400">
                     Nenhum item no carrinho. Toque nos produtos ao lado.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70 max-h-48 overflow-y-auto">
-                    {cartItems.map(({ produto, quantidade }) => (
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70 max-h-56 overflow-y-auto">
+                    {cartView.map((line) => (
                       <div
-                        key={produto.id}
-                        className="flex items-center justify-between px-3 py-2 text-sm"
+                        key={line.key}
+                        className="flex items-start justify-between gap-2 px-3 py-2.5 text-sm"
                       >
-                        <div className="min-w-0 pr-2">
-                          <p className="truncate font-semibold text-slate-900">
-                            {quantidade}x {produto.nome}
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-slate-900 leading-tight">
+                            {line.quantidade}x {line.produto.nome}
+                          </p>
+                          {line.comps.length > 0 && (
+                            <p className="mt-0.5 text-[11px] text-purple-800 leading-snug">
+                              {line.comps
+                                .map((c, idx) =>
+                                  line.cobrados[idx] === 0
+                                    ? `${c.nome} (grátis)`
+                                    : `${c.nome} (+${formatBRL(line.cobrados[idx])})`
+                                )
+                                .join(", ")}
+                            </p>
+                          )}
+                          <p className="mt-0.5 text-[11px] text-slate-400">
+                            {formatBRL(line.precoUnitario)} un
                           </p>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
+
+                        <div className="flex flex-col items-end gap-1 shrink-0">
                           <span className="font-bold text-slate-900">
-                            {formatBRL(produto.precoVenda * quantidade)}
+                            {formatBRL(line.lineSubtotal)}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = { ...cart };
-                              delete next[produto.id];
-                              setCart(next);
-                            }}
-                            className="text-slate-400 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => decrementLine(line.key)}
+                              className="rounded border border-slate-200 bg-white p-0.5 text-slate-600 hover:bg-slate-100"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => incrementLine(line.key)}
+                              className="rounded border border-slate-200 bg-white p-0.5 text-slate-600 hover:bg-slate-100"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeLine(line.key)}
+                              className="p-0.5 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -613,7 +801,7 @@ export function VendasClient({
                 <Button
                   type="submit"
                   className="w-full h-11 text-base font-bold"
-                  disabled={isPending || cartItems.length === 0}
+                  disabled={isPending || cartView.length === 0}
                 >
                   <CheckCircle2 className="h-5 w-5" />
                   {isPending ? "Salvando..." : "Finalizar Venda"}
@@ -623,7 +811,7 @@ export function VendasClient({
           </Card>
         </div>
       ) : (
-        /* Modo 2: Fechamento de Delivery por Conta + Importação CSV */
+        /* Modo 2: Fechamento de Delivery + Importar CSV */
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>
@@ -644,7 +832,9 @@ export function VendasClient({
                         key={c.value}
                         type="button"
                         onClick={() => {
-                          setFecCanal(c.value as "IFOOD" | "LOJA_99_1" | "LOJA_99_2");
+                          setFecCanal(
+                            c.value as "IFOOD" | "LOJA_99_1" | "LOJA_99_2"
+                          );
                           setFecTaxa(String(c.defaultTax));
                         }}
                         className={`rounded-xl border-2 px-3 py-2.5 text-center text-xs font-bold cursor-pointer ${
@@ -716,7 +906,11 @@ export function VendasClient({
                   </div>
                 </div>
 
-                <Button type="submit" className="w-full h-10" disabled={isPending}>
+                <Button
+                  type="submit"
+                  className="w-full h-10"
+                  disabled={isPending}
+                >
                   <CheckCircle2 className="h-4 w-4" />
                   {isPending ? "Lançando..." : "Salvar Fechamento da Conta"}
                 </Button>
@@ -780,7 +974,9 @@ export function VendasClient({
                             <TableCell className="text-xs font-bold">
                               {getCanalConfig(r.canal).label}
                             </TableCell>
-                            <TableCell className="text-xs">{r.descricao}</TableCell>
+                            <TableCell className="text-xs">
+                              {r.descricao}
+                            </TableCell>
                             <TableCell className="text-right text-xs font-semibold">
                               {formatBRL(r.valorBruto)}
                             </TableCell>
@@ -807,7 +1003,7 @@ export function VendasClient({
         </div>
       )}
 
-      {/* Histórico de Vendas da Semana */}
+      {/* Histórico de Vendas da Semana (mostrando complementos por item) */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
@@ -820,7 +1016,7 @@ export function VendasClient({
               <TableRow>
                 <TableHead>Pedido / Data</TableHead>
                 <TableHead>Canal</TableHead>
-                <TableHead>Detalhes</TableHead>
+                <TableHead>Itens e Complementos</TableHead>
                 <TableHead className="text-right">Bruto</TableHead>
                 <TableHead className="text-right">Taxa</TableHead>
                 <TableHead className="text-right">Líquido</TableHead>
@@ -830,17 +1026,31 @@ export function VendasClient({
             <TableBody>
               {vendas.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-8 text-center text-slate-400">
+                  <TableCell
+                    colSpan={7}
+                    className="py-8 text-center text-slate-400"
+                  >
                     Nenhuma venda nesta semana.
                   </TableCell>
                 </TableRow>
               ) : (
                 vendas.map((v) => {
                   const cfg = getCanalConfig(v.canal);
+                  const isCancelada = v.status === "CANCELADA";
                   return (
-                    <TableRow key={v.id}>
+                    <TableRow
+                      key={v.id}
+                      className={isCancelada ? "opacity-55" : ""}
+                    >
                       <TableCell>
-                        <p className="font-semibold text-slate-900">{v.codigo}</p>
+                        <p className="font-semibold text-slate-900">
+                          {v.codigo}
+                          {isCancelada && (
+                            <span className="ml-2 text-[10px] uppercase text-rose-600">
+                              (Estornada)
+                            </span>
+                          )}
+                        </p>
                         <p className="text-[11px] text-slate-400">
                           {formatDateTimeBR(v.dataVenda)} · {v.formaPagamento}
                         </p>
@@ -853,11 +1063,31 @@ export function VendasClient({
                         </span>
                       </TableCell>
                       <TableCell className="text-xs text-slate-600">
-                        {v.itens.length > 0
-                          ? v.itens
-                              .map((it) => `${it.quantidade}x ${it.produto.nome}`)
-                              .join(", ")
-                          : v.cliente}
+                        {v.itens.length > 0 ? (
+                          <div className="space-y-1">
+                            {v.itens.map((it, idx) => (
+                              <div key={idx}>
+                                <span className="font-medium text-slate-800">
+                                  {it.quantidade}x {it.produto.nome}
+                                </span>
+                                {it.complementos.length > 0 && (
+                                  <span className="block text-[11px] text-purple-800">
+                                    +{" "}
+                                    {it.complementos
+                                      .map((c) =>
+                                        c.valorCobrado > 0
+                                          ? `${c.complemento.nome} (${formatBRL(c.valorCobrado)})`
+                                          : `${c.complemento.nome} (grátis)`
+                                      )
+                                      .join(", ")}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          v.cliente
+                        )}
                       </TableCell>
                       <TableCell className="text-right font-medium text-slate-900">
                         {formatBRL(v.valorTotal)}
@@ -868,19 +1098,23 @@ export function VendasClient({
                           : "—"}
                       </TableCell>
                       <TableCell className="text-right font-bold text-emerald-700">
-                        {formatBRL(v.valorLiquido || v.valorTotal - v.taxaAppValor)}
+                        {formatBRL(
+                          v.valorLiquido ?? v.valorTotal - v.taxaAppValor
+                        )}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="text-rose-600 hover:text-rose-700"
-                          onClick={() => handleEstornarVenda(v)}
-                          disabled={isPending}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </Button>
+                        {!isCancelada && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="text-rose-600 hover:text-rose-700"
+                            onClick={() => handleEstornarVenda(v)}
+                            disabled={isPending}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -890,6 +1124,156 @@ export function VendasClient({
           </Table>
         </CardContent>
       </Card>
+
+      {/* Modal: Escolher Complementos da Unidade */}
+      {pickingProduto && pickingPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-6 backdrop-blur-xs"
+          onClick={() => setPickingProduto(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 bg-purple-50/70 px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Montar {pickingProduto.nome}
+                </h3>
+                <p className="text-xs text-purple-800">
+                  Preço base: <strong>{formatBRL(pickingProduto.precoVenda)}</strong>
+                  {pickingProduto.complementosGratis > 0
+                    ? ` · Até ${pickingProduto.complementosGratis} complemento(s) grátis (Premium sempre cobrado)`
+                    : " · Todos os complementos cobrados como extra"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickingProduto(null)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {complementos.map((comp) => {
+                  const qtdEscolhida = pickedIds.filter(
+                    (id) => id === comp.id
+                  ).length;
+                  const semEstoque = comp.insumo.estoqueAtual < comp.quantidade;
+
+                  return (
+                    <div
+                      key={comp.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border-2 p-3 transition-all ${
+                        qtdEscolhida > 0
+                          ? "border-purple-600 bg-purple-50/70"
+                          : "border-slate-200 bg-white"
+                      } ${semEstoque ? "opacity-50" : ""}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate font-bold text-sm text-slate-900">
+                            {comp.nome}
+                          </p>
+                          {comp.premium && (
+                            <Badge variant="warning" className="text-[10px] px-1.5 py-0">
+                              Premium
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {formatUnidade(
+                            comp.quantidade,
+                            comp.insumo.unidadeMedida
+                          )}{" "}
+                          · Extra {formatBRL(comp.precoExtra)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {qtdEscolhida > 0 && (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => {
+                                const idx = pickedIds.lastIndexOf(comp.id);
+                                if (idx >= 0) {
+                                  setPickedIds((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  );
+                                }
+                              }}
+                            >
+                              <Minus className="h-4 w-4" />
+                            </Button>
+                            <span className="w-5 text-center text-sm font-extrabold text-purple-900">
+                              {qtdEscolhida}
+                            </span>
+                          </>
+                        )}
+                        <Button
+                          type="button"
+                          size="icon"
+                          className="h-8 w-8"
+                          disabled={semEstoque}
+                          onClick={() =>
+                            setPickedIds((prev) => [...prev, comp.id])
+                          }
+                        >
+                          <Plus className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Rodapé com preview ao vivo de Grátis, Extras e Total */}
+            <div className="border-t border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap gap-3">
+                  <span className="text-emerald-700 font-semibold">
+                    Grátis: {pickingPreview.gratisUsados}/
+                    {pickingProduto.complementosGratis}
+                  </span>
+                  <span className="text-amber-700 font-semibold">
+                    Extras: +{formatBRL(pickingPreview.totalExtras)}
+                  </span>
+                </div>
+                <span className="text-base font-extrabold text-purple-950">
+                  Total da unidade: {formatBRL(pickingPreview.precoFinalUnit)}
+                </span>
+              </div>
+
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1 h-11"
+                  onClick={() => setPickingProduto(null)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  className="flex-2 h-11 text-sm font-bold"
+                  onClick={handleConfirmPicking}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Adicionar ao Pedido ({formatBRL(pickingPreview.precoFinalUnit)})
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

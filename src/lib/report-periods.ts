@@ -1,6 +1,8 @@
 import {
+  buildSaoPauloDate,
   formatIsoDateLocal,
   getOperationalWeekRange,
+  getSaoPauloDateParts,
   parseIsoDateLocal,
   shiftOperationalWeek,
 } from "./operational-week";
@@ -18,7 +20,7 @@ export interface ReportPeriodRange {
   end: Date;
   label: string;
   shortLabel: string;
-  isoRef: string; // YYYY-MM-DD (início do período)
+  isoRef: string; // YYYY-MM-DD (início do período em America/Sao_Paulo)
 }
 
 export const REPORT_PERIOD_OPTIONS: Array<{
@@ -49,8 +51,8 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function fmtDM(d: Date): string {
-  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}`;
+function daysInMonth(year: number, month1Based: number): number {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
 }
 
 const MESES_PT = [
@@ -69,7 +71,7 @@ const MESES_PT = [
 ];
 
 /**
- * Resolve o intervalo exato (start 00:00:00.000 até end 23:59:59.999)
+ * Resolve o intervalo exato (start 00:00:00.000 até end 23:59:59.999 em America/Sao_Paulo)
  * para qualquer um dos 5 períodos gerenciais obrigatórios.
  * O período SEMANAL delega obrigatoriamente para a regra Quinta -> Quarta.
  */
@@ -77,12 +79,10 @@ export function getReportPeriodRange(
   type: ReportPeriodType,
   referenceDate: Date = new Date()
 ): ReportPeriodRange {
-  const ref = new Date(referenceDate.getTime());
-  const year = ref.getFullYear();
-  const month = ref.getMonth();
+  const { year, month, day } = getSaoPauloDateParts(referenceDate);
 
   if (type === "SEMANAL") {
-    const week = getOperationalWeekRange(ref);
+    const week = getOperationalWeekRange(referenceDate);
     return {
       type: "SEMANAL",
       start: week.start,
@@ -94,57 +94,70 @@ export function getReportPeriodRange(
   }
 
   if (type === "DIARIO") {
-    const start = new Date(year, month, ref.getDate(), 0, 0, 0, 0);
-    const end = new Date(year, month, ref.getDate(), 23, 59, 59, 999);
-    const label = `${fmtDM(start)}/${year}`;
+    const start = buildSaoPauloDate(year, month, day, "start");
+    const end = buildSaoPauloDate(year, month, day, "end");
+    const dm = `${pad2(day)}/${pad2(month)}`;
     return {
       type: "DIARIO",
       start,
       end,
-      label: `Dia ${label}`,
-      shortLabel: fmtDM(start),
+      label: `Dia ${dm}/${year}`,
+      shortLabel: dm,
       isoRef: formatIsoDateLocal(start),
     };
   }
 
   if (type === "MENSAL") {
-    const start = new Date(year, month, 1, 0, 0, 0, 0);
-    const end = new Date(year, month + 1, 0, 23, 59, 59, 999);
+    const lastDay = daysInMonth(year, month);
+    const start = buildSaoPauloDate(year, month, 1, "start");
+    const end = buildSaoPauloDate(year, month, lastDay, "end");
     return {
       type: "MENSAL",
       start,
       end,
-      label: `${MESES_PT[month]}/${year}`,
-      shortLabel: `${MESES_PT[month]}/${String(year).slice(-2)}`,
+      label: `${MESES_PT[month - 1]}/${year}`,
+      shortLabel: `${MESES_PT[month - 1]}/${String(year).slice(-2)}`,
       isoRef: formatIsoDateLocal(start),
     };
   }
 
   if (type === "TRIMESTRAL") {
-    const quarterIndex = Math.floor(month / 3); // 0..3
-    const startMonth = quarterIndex * 3;
-    const start = new Date(year, startMonth, 1, 0, 0, 0, 0);
-    const end = new Date(year, startMonth + 3, 0, 23, 59, 59, 999);
+    const quarterIndex = Math.floor((month - 1) / 3); // 0..3
+    const startMonth = quarterIndex * 3 + 1;
+    const endMonth = startMonth + 2;
+    const start = buildSaoPauloDate(year, startMonth, 1, "start");
+    const end = buildSaoPauloDate(
+      year,
+      endMonth,
+      daysInMonth(year, endMonth),
+      "end"
+    );
     return {
       type: "TRIMESTRAL",
       start,
       end,
-      label: `${quarterIndex + 1}º Trimestre ${year} (${MESES_PT[startMonth]}–${MESES_PT[startMonth + 2]})`,
+      label: `${quarterIndex + 1}º Trimestre ${year} (${MESES_PT[startMonth - 1]}–${MESES_PT[endMonth - 1]})`,
       shortLabel: `${quarterIndex + 1}T/${String(year).slice(-2)}`,
       isoRef: formatIsoDateLocal(start),
     };
   }
 
   // SEMESTRAL
-  const semesterIndex = month < 6 ? 0 : 1;
-  const startMonth = semesterIndex * 6;
-  const start = new Date(year, startMonth, 1, 0, 0, 0, 0);
-  const end = new Date(year, startMonth + 6, 0, 23, 59, 59, 999);
+  const semesterIndex = month <= 6 ? 0 : 1;
+  const startMonth = semesterIndex * 6 + 1;
+  const endMonth = startMonth + 5;
+  const start = buildSaoPauloDate(year, startMonth, 1, "start");
+  const end = buildSaoPauloDate(
+    year,
+    endMonth,
+    daysInMonth(year, endMonth),
+    "end"
+  );
   return {
     type: "SEMESTRAL",
     start,
     end,
-    label: `${semesterIndex + 1}º Semestre ${year} (${MESES_PT[startMonth]}–${MESES_PT[startMonth + 5]})`,
+    label: `${semesterIndex + 1}º Semestre ${year} (${MESES_PT[startMonth - 1]}–${MESES_PT[endMonth - 1]})`,
     shortLabel: `${semesterIndex + 1}S/${String(year).slice(-2)}`,
     isoRef: formatIsoDateLocal(start),
   };
@@ -168,25 +181,29 @@ export function shiftReportPeriod(
   }
 
   const current = getReportPeriodRange(type, referenceDate);
-  const y = current.start.getFullYear();
-  const m = current.start.getMonth();
-  const d = current.start.getDate();
+  const { year, month, day } = getSaoPauloDateParts(current.start);
 
   if (type === "DIARIO") {
-    return getReportPeriodRange(type, new Date(y, m, d + offset, 12, 0, 0, 0));
+    return getReportPeriodRange(
+      type,
+      buildSaoPauloDate(year, month, day + offset, "noon")
+    );
   }
   if (type === "MENSAL") {
-    return getReportPeriodRange(type, new Date(y, m + offset, 15, 12, 0, 0, 0));
+    return getReportPeriodRange(
+      type,
+      buildSaoPauloDate(year, month + offset, 15, "noon")
+    );
   }
   if (type === "TRIMESTRAL") {
     return getReportPeriodRange(
       type,
-      new Date(y, m + offset * 3, 15, 12, 0, 0, 0)
+      buildSaoPauloDate(year, month + offset * 3, 15, "noon")
     );
   }
   return getReportPeriodRange(
     type,
-    new Date(y, m + offset * 6, 15, 12, 0, 0, 0)
+    buildSaoPauloDate(year, month + offset * 6, 15, "noon")
   );
 }
 
@@ -207,97 +224,56 @@ export interface PeriodBucket {
   end: Date;
 }
 
-/**
- * Gera buckets temporais adequados para os gráficos (Recharts) conforme o período selecionado:
- * - DIARIO: faixas horárias (00-06, 06-12, 12-18, 18-24)
- * - SEMANAL: 7 dias da Semana Operacional (Qui, Sex, Sáb, Dom, Seg, Ter, Qua)
- * - MENSAL: semanas (S1..S5) dentro do mês
- * - TRIMESTRAL: 3 meses do trimestre
- * - SEMESTRAL: 6 meses do semestre
- */
 export function buildPeriodBuckets(range: ReportPeriodRange): PeriodBucket[] {
+  const startParts = getSaoPauloDateParts(range.start);
+
   if (range.type === "SEMANAL") {
     const dias = ["Qui", "Sex", "Sáb", "Dom", "Seg", "Ter", "Qua"];
-    return dias.map((label, i) => {
-      const start = new Date(
-        range.start.getFullYear(),
-        range.start.getMonth(),
-        range.start.getDate() + i,
-        0,
-        0,
-        0,
-        0
-      );
-      const end = new Date(
-        start.getFullYear(),
-        start.getMonth(),
-        start.getDate(),
-        23,
-        59,
-        59,
-        999
-      );
-      return { label, start, end };
-    });
+    return dias.map((label, i) => ({
+      label,
+      start: buildSaoPauloDate(
+        startParts.year,
+        startParts.month,
+        startParts.day + i,
+        "start"
+      ),
+      end: buildSaoPauloDate(
+        startParts.year,
+        startParts.month,
+        startParts.day + i,
+        "end"
+      ),
+    }));
   }
 
   if (range.type === "DIARIO") {
+    const y = startParts.year;
+    const m = pad2(startParts.month);
+    const d = pad2(startParts.day);
     const faixas = [
-      { label: "00h–06h", h0: 0, h1: 5 },
-      { label: "06h–12h", h0: 6, h1: 11 },
-      { label: "12h–18h", h0: 12, h1: 17 },
-      { label: "18h–24h", h0: 18, h1: 23 },
+      { label: "00h–06h", h0: "00", h1: "05" },
+      { label: "06h–12h", h0: "06", h1: "11" },
+      { label: "12h–18h", h0: "12", h1: "17" },
+      { label: "18h–24h", h0: "18", h1: "23" },
     ];
     return faixas.map((f) => ({
       label: f.label,
-      start: new Date(
-        range.start.getFullYear(),
-        range.start.getMonth(),
-        range.start.getDate(),
-        f.h0,
-        0,
-        0,
-        0
-      ),
-      end: new Date(
-        range.start.getFullYear(),
-        range.start.getMonth(),
-        range.start.getDate(),
-        f.h1,
-        59,
-        59,
-        999
-      ),
+      start: new Date(`${y}-${m}-${d}T${f.h0}:00:00.000-03:00`),
+      end: new Date(`${y}-${m}-${d}T${f.h1}:59:59.999-03:00`),
     }));
   }
 
   if (range.type === "MENSAL") {
     const buckets: PeriodBucket[] = [];
-    const totalDays = range.end.getDate();
+    const totalDays = daysInMonth(startParts.year, startParts.month);
     let day = 1;
     let weekNum = 1;
     while (day <= totalDays) {
       const endDay = Math.min(day + 6, totalDays);
       buckets.push({
         label: `Sem ${weekNum} (${pad2(day)}-${pad2(endDay)})`,
-        start: new Date(
-          range.start.getFullYear(),
-          range.start.getMonth(),
-          day,
-          0,
-          0,
-          0,
-          0
-        ),
-        end: new Date(
-          range.start.getFullYear(),
-          range.start.getMonth(),
-          endDay,
-          23,
-          59,
-          59,
-          999
-        ),
+        start: buildSaoPauloDate(startParts.year, startParts.month, day, "start"),
+        end: buildSaoPauloDate(startParts.year, startParts.month, endDay, "end"),
       });
       day = endDay + 1;
       weekNum++;
@@ -305,15 +281,24 @@ export function buildPeriodBuckets(range: ReportPeriodRange): PeriodBucket[] {
     return buckets;
   }
 
-  // TRIMESTRAL (3 meses) ou SEMESTRAL (6 meses)
   const monthCount = range.type === "TRIMESTRAL" ? 3 : 6;
   const buckets: PeriodBucket[] = [];
   for (let i = 0; i < monthCount; i++) {
-    const m = range.start.getMonth() + i;
-    const start = new Date(range.start.getFullYear(), m, 1, 0, 0, 0, 0);
-    const end = new Date(range.start.getFullYear(), m + 1, 0, 23, 59, 59, 999);
+    const start = buildSaoPauloDate(
+      startParts.year,
+      startParts.month + i,
+      1,
+      "start"
+    );
+    const sp = getSaoPauloDateParts(start);
+    const end = buildSaoPauloDate(
+      sp.year,
+      sp.month,
+      daysInMonth(sp.year, sp.month),
+      "end"
+    );
     buckets.push({
-      label: `${MESES_PT[start.getMonth()]}/${String(start.getFullYear()).slice(-2)}`,
+      label: `${MESES_PT[sp.month - 1]}/${String(sp.year).slice(-2)}`,
       start,
       end,
     });

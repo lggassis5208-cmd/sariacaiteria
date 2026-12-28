@@ -57,6 +57,7 @@ interface ProdutoComFicha {
   categoria: string;
   volumeMl: number | null;
   precoVenda: number;
+  complementosGratis: number;
   estoqueAtual: number;
   estoqueMinimo: number;
   fichaTecnica: Array<{
@@ -86,6 +87,7 @@ export function EstoqueLojaClient({
   const [categoria, setCategoria] = useState("COPO");
   const [volumeMl, setVolumeMl] = useState("300");
   const [precoVenda, setPrecoVenda] = useState("");
+  const [complementosGratis, setComplementosGratis] = useState("0");
   const [estoqueMinimo, setEstoqueMinimo] = useState("10");
 
   // Novo item Ficha Técnica
@@ -102,6 +104,7 @@ export function EstoqueLojaClient({
   const [editCategoria, setEditCategoria] = useState("COPO");
   const [editVolume, setEditVolume] = useState("");
   const [editPreco, setEditPreco] = useState("");
+  const [editComplementosGratis, setEditComplementosGratis] = useState("0");
   const [editMargemPercent, setEditMargemPercent] = useState("");
   const [editMinimo, setEditMinimo] = useState("");
 
@@ -132,6 +135,7 @@ export function EstoqueLojaClient({
     setEditCategoria(p.categoria);
     setEditVolume(p.volumeMl ? String(p.volumeMl) : "");
     setEditPreco(String(p.precoVenda));
+    setEditComplementosGratis(String(p.complementosGratis ?? 0));
     setEditMinimo(String(p.estoqueMinimo));
     const custo = getCustoProduto(p);
     if (custo > 0) {
@@ -176,6 +180,7 @@ export function EstoqueLojaClient({
           | "ADICIONAL",
         volumeMl: volumeMl ? Number(volumeMl) : null,
         precoVenda: Number(precoVenda),
+        complementosGratis: Number(complementosGratis || 0),
         estoqueAtual: 0,
         estoqueMinimo: Number(estoqueMinimo),
       });
@@ -183,6 +188,7 @@ export function EstoqueLojaClient({
         toast.success("Produto cadastrado no Estoque Loja!");
         setNome("");
         setPrecoVenda("");
+        setComplementosGratis("0");
       } else {
         toast.error(res.error);
       }
@@ -208,6 +214,7 @@ export function EstoqueLojaClient({
           | "ADICIONAL",
         volumeMl: editVolume ? Number(editVolume) : null,
         precoVenda: Number(editPreco),
+        complementosGratis: Number(editComplementosGratis || 0),
         estoqueMinimo: Number(editMinimo),
       });
       if (res.ok) {
@@ -347,6 +354,11 @@ export function EstoqueLojaClient({
                         <p className="font-semibold text-slate-900">{p.nome}</p>
                         <p className="text-[11px] text-slate-400">
                           {p.categoria} · Custo {formatBRL(cmv)}
+                          {p.complementosGratis > 0 && (
+                            <span className="ml-1.5 font-semibold text-purple-700">
+                              · {p.complementosGratis} grátis
+                            </span>
+                          )}
                         </p>
                       </TableCell>
                       <TableCell>
@@ -483,6 +495,16 @@ export function EstoqueLojaClient({
                     onChange={(e) => setEstoqueMinimo(e.target.value)}
                   />
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Complementos grátis inclusos</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={complementosGratis}
+                  onChange={(e) => setComplementosGratis(e.target.value)}
+                  placeholder="Ex: 5 para Copo Sari"
+                />
               </div>
               <Button type="submit" className="w-full" disabled={isPending}>
                 <Plus className="h-4 w-4" />
@@ -747,6 +769,15 @@ export function EstoqueLojaClient({
                     required
                   />
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Complementos grátis inclusos</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={editComplementosGratis}
+                  onChange={(e) => setEditComplementosGratis(e.target.value)}
+                />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button

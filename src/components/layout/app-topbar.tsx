@@ -13,6 +13,10 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
     title: "Vendas",
     subtitle: "PDV rápido de balcão e fechamento das contas de delivery (iFood e 99)",
   },
+  "/caixa": {
+    title: "Caixa",
+    subtitle: "Abertura com troco, sangria, suprimento, despesas e fechamento diário e semanal",
+  },
   "/compras": {
     title: "Compras",
     subtitle: "Alertas de reposição e entrada de matéria-prima na Cozinha",

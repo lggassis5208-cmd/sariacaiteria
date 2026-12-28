@@ -6,7 +6,11 @@ import { formatDateTimeBR } from "@/lib/formatters";
 export const dynamic = "force-dynamic";
 
 function csvCell(value: string | number | null | undefined): string {
-  const s = value === null || value === undefined ? "" : String(value);
+  let s = value === null || value === undefined ? "" : String(value);
+  // Neutraliza Formula Injection ao abrir em Excel/Calc
+  if (/^[=+\-@]/.test(s)) {
+    s = `'${s}`;
+  }
   if (s.includes(";") || s.includes('"') || s.includes("\n")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
@@ -28,7 +32,10 @@ export async function GET(request: NextRequest) {
 
   const [vendas, compras, ordens, insumos, produtos] = await Promise.all([
     prisma.venda.findMany({
-      where: { dataVenda: { gte: period.start, lte: period.end } },
+      where: {
+        dataVenda: { gte: period.start, lte: period.end },
+        status: "CONCLUIDA",
+      },
       include: {
         itens: {
           include: { produto: { select: { nome: true, categoria: true } } },

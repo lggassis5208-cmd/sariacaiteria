@@ -54,7 +54,7 @@ export function ResumoCaixa({
           <p className="mt-1 text-3xl font-extrabold text-rose-700">
             {formatBRL(saidas)}
           </p>
-          <p className="text-xs text-slate-600">Somente compras registradas</p>
+          <p className="text-xs text-slate-600">Compras + despesas (sem sangrias)</p>
         </div>
         <div
           className={`rounded-xl border-2 p-5 ${

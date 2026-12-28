@@ -12,7 +12,8 @@ import {
   resolvePeriodFromSearchParams,
 } from "@/lib/report-periods";
 import { CANAIS_VENDA } from "@/lib/sales-channels";
-import { formatBRL, formatUnidade } from "@/lib/formatters";
+import { buildChannelBreakdown } from "@/lib/channel-breakdown";
+import { formatUnidade } from "@/lib/formatters";
 import {
   Card,
   CardContent,
@@ -29,6 +30,7 @@ import {
   type ProductMixPoint,
 } from "@/components/dashboard/dashboard-charts";
 import { ResumoCaixa } from "@/components/dashboard/resumo-caixa";
+import { ChannelCardsGrid } from "@/components/dashboard/channel-cards-grid";
 
 export const dynamic = "force-dynamic";
 
@@ -53,21 +55,62 @@ export default async function DashboardPage({
   const period = resolvePeriodFromSearchParams(sp);
   const buckets = buildPeriodBuckets(period);
 
-  const [insumos, produtos, vendasPeriodo, comprasPeriodo, opsPeriodo] =
+  const [insumos, produtos, vendasPeriodo, comprasPeriodo, despesasPeriodo, opsPeriodo] =
     await Promise.all([
       prisma.insumo.findMany({ where: { ativo: true }, orderBy: { nome: "asc" } }),
       prisma.produto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" } }),
       prisma.venda.findMany({
-        where: { dataVenda: { gte: period.start, lte: period.end } },
+        where: {
+          dataVenda: { gte: period.start, lte: period.end },
+          status: "CONCLUIDA",
+        },
         include: {
           itens: {
-            include: { produto: { select: { categoria: true } } },
+            include: {
+              produto: {
+                select: {
+                  nome: true,
+                  categoria: true,
+                  fichaTecnica: {
+                    include: {
+                      insumo: {
+                        select: {
+                          nome: true,
+                          categoria: true,
+                          unidadeMedida: true,
+                          custoMedioUnitario: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              complementos: {
+                include: {
+                  complemento: {
+                    include: {
+                      insumo: {
+                        select: {
+                          nome: true,
+                          categoria: true,
+                          unidadeMedida: true,
+                          custoMedioUnitario: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
           },
         },
         orderBy: { dataVenda: "desc" },
       }),
       prisma.compra.findMany({
         where: { dataCompra: { gte: period.start, lte: period.end } },
+      }),
+      prisma.despesa.findMany({
+        where: { dataDespesa: { gte: period.start, lte: period.end } },
       }),
       prisma.ordemProducao.findMany({
         where: {
@@ -91,23 +134,10 @@ export default async function DashboardPage({
   const alertasCozinha = insumos.filter((i) => i.estoqueAtual <= i.estoqueMinimo);
   const alertasLoja = produtos.filter((p) => p.estoqueAtual <= p.estoqueMinimo);
 
-  // Cards separados por canal de venda (4 canais oficiais)
-  const cardsPorCanal = CANAIS_VENDA.map((c) => {
-    const vendasCanal = vendasPeriodo.filter((v) => v.canal === c.value);
-    const bruto = vendasCanal.reduce((s, v) => s + v.valorTotal, 0);
-    const taxas = vendasCanal.reduce((s, v) => s + v.taxaAppValor, 0);
-    const liquido = vendasCanal.reduce(
-      (s, v) => s + (v.valorLiquido || v.valorTotal - v.taxaAppValor),
-      0
-    );
-    return {
-      ...c,
-      pedidos: vendasCanal.length,
-      bruto,
-      taxas,
-      liquido,
-    };
-  });
+  // Cards separados por canal de venda com detalhamento de itens vendidos e insumos usados
+  const cardsPorCanal = CANAIS_VENDA.map((c) =>
+    buildChannelBreakdown(vendasPeriodo, c.value)
+  );
 
   // 1. Gráfico de Barras Empilhadas: Vendas por Canal (4 canais)
   const channelData: ChannelSalesPoint[] = buckets.map((b) => {
@@ -193,49 +223,23 @@ export default async function DashboardPage({
         </a>
       </div>
 
-      {/* Resumo de Caixa do Período */}
+      {/* Resumo de Caixa do Período (Saídas = Compras + Despesas; sem sangrias) */}
       <ResumoCaixa
         periodo={period.label}
         entradas={cardsPorCanal.reduce((s, c) => s + c.liquido, 0)}
-        saidas={comprasPeriodo.reduce((s, c) => s + c.valorTotal, 0)}
+        saidas={
+          comprasPeriodo.reduce((s, c) => s + c.valorTotal, 0) +
+          despesasPeriodo.reduce((s, d) => s + d.valor, 0)
+        }
         faltaCozinha={alertasCozinha.map((i) => i.nome)}
         faltaLoja={alertasLoja.map((p) => p.nome)}
       />
 
-      {/* 4 Cards Separados por Canal de Venda (Balcão, iFood, Loja 99 1, Loja 99 2) */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {cardsPorCanal.map((c) => (
-          <Card key={c.value} className={`border-2 ${c.cardClass}`}>
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <span
-                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold ${c.badgeClass}`}
-              >
-                {c.label}
-              </span>
-              <span className="text-xs font-semibold text-slate-500">
-                {c.pedidos} venda(s)
-              </span>
-            </CardHeader>
-            <CardContent>
-              <p className="text-2xl font-extrabold text-slate-900">
-                {formatBRL(c.bruto)}
-              </p>
-              <p className="mt-1 text-xs text-slate-600">
-                Líquido:{" "}
-                <strong className="text-emerald-700">
-                  {formatBRL(c.liquido)}
-                </strong>
-                {c.taxas > 0 && (
-                  <span className="text-rose-600">
-                    {" "}
-                    · Taxa: −{formatBRL(c.taxas)}
-                  </span>
-                )}
-              </p>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      {/* 4 Cards Clicáveis por Canal (Balcão, iFood, Loja 99 1, Loja 99 2) */}
+      <ChannelCardsGrid
+        periodLabel={period.label}
+        breakdowns={cardsPorCanal}
+      />
 
       {/* 4 Gráficos Recharts */}
       <DashboardAnalyticsGrid

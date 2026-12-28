@@ -19,6 +19,7 @@ const criarProdutoSchema = z.object({
   ]),
   volumeMl: z.coerce.number().int().positive().optional().nullable(),
   precoVenda: z.coerce.number().positive("Preço de venda deve ser maior que zero"),
+  complementosGratis: z.coerce.number().int().min(0).default(0),
   estoqueAtual: z.coerce.number().int().min(0).default(0),
   estoqueMinimo: z.coerce.number().int().min(0).default(5),
 });
@@ -92,7 +93,7 @@ export async function salvarItemFichaTecnicaAction(
       });
     });
 
-    revalidatePath("/estoque-loja");
+    revalidatePath("/estoque");
     revalidatePath("/producao");
     return { ok: true };
   } catch (err: unknown) {
@@ -106,7 +107,7 @@ export async function salvarItemFichaTecnicaAction(
 export async function removerItemFichaTecnicaAction(fichaId: string) {
   try {
     await prisma.fichaTecnica.delete({ where: { id: fichaId } });
-    revalidatePath("/estoque-loja");
+    revalidatePath("/estoque");
     revalidatePath("/producao");
     return { ok: true };
   } catch {
@@ -130,6 +131,7 @@ const editarProdutoSchema = z.object({
   ]),
   volumeMl: z.coerce.number().int().positive().optional().nullable(),
   precoVenda: z.coerce.number().positive("Preço deve ser maior que zero"),
+  complementosGratis: z.coerce.number().int().min(0).default(0),
   estoqueMinimo: z.coerce.number().int().min(0),
 });
 
@@ -147,7 +149,7 @@ export async function editarProdutoAction(
       where: { id },
       data: { ...data, volumeMl: data.volumeMl ?? null },
     });
-    revalidatePath("/estoque-loja");
+    revalidatePath("/estoque");
     revalidatePath("/vendas");
     revalidatePath("/producao");
     revalidatePath("/");
@@ -194,7 +196,7 @@ export async function ajustarEstoqueProdutoAction(
       });
     });
 
-    revalidatePath("/estoque-loja");
+    revalidatePath("/estoque");
     revalidatePath("/vendas");
     revalidatePath("/");
     return { ok: true };
@@ -212,7 +214,7 @@ export async function desativarProdutoAction(produtoId: string) {
       where: { id: produtoId },
       data: { ativo: false },
     });
-    revalidatePath("/estoque-loja");
+    revalidatePath("/estoque");
     revalidatePath("/vendas");
     revalidatePath("/producao");
     revalidatePath("/");

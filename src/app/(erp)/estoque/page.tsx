@@ -14,9 +14,14 @@ export default async function EstoquePage({
 }) {
   const { aba, semana } = await searchParams;
   const week = getOperationalWeekRange(parseIsoDateLocal(semana));
-  const initialTab = aba === "loja" ? "loja" : "cozinha";
+  const initialTab =
+    aba === "loja"
+      ? "loja"
+      : aba === "complementos"
+        ? "complementos"
+        : "cozinha";
 
-  const [insumos, compras, produtos] = await Promise.all([
+  const [insumos, compras, produtos, complementos] = await Promise.all([
     prisma.insumo.findMany({
       where: { ativo: true },
       orderBy: [{ categoria: "asc" }, { nome: "asc" }],
@@ -45,6 +50,19 @@ export default async function EstoquePage({
         },
       },
     }),
+    prisma.complemento.findMany({
+      orderBy: [{ ativo: "desc" }, { premium: "desc" }, { nome: "asc" }],
+      include: {
+        insumo: {
+          select: {
+            id: true,
+            nome: true,
+            unidadeMedida: true,
+            estoqueAtual: true,
+          },
+        },
+      },
+    }),
   ]);
 
   return (
@@ -56,6 +74,7 @@ export default async function EstoquePage({
         dataCompra: c.dataCompra.toISOString(),
       }))}
       produtos={produtos}
+      complementos={complementos}
       weekLabel={week.label}
     />
   );

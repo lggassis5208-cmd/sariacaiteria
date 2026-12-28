@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { roundMoney } from "@/lib/money";
 
 const criarInsumoSchema = z.object({
   nome: z.string().min(2, "Nome do insumo obrigatório"),
@@ -29,8 +30,9 @@ export async function criarInsumoAction(input: z.input<typeof criarInsumoSchema>
   }
 
   try {
+    const valorPagoClean = roundMoney(parsed.data.valorPago);
     const qtdRef = parsed.data.estoqueAtual > 0 ? parsed.data.estoqueAtual : 1;
-    const custoUnit = Number((parsed.data.valorPago / qtdRef).toFixed(6));
+    const custoUnit = Number((valorPagoClean / qtdRef).toFixed(6));
 
     await prisma.insumo.create({
       data: {
@@ -39,7 +41,7 @@ export async function criarInsumoAction(input: z.input<typeof criarInsumoSchema>
         unidadeMedida: parsed.data.unidadeMedida,
         estoqueAtual: parsed.data.estoqueAtual,
         estoqueMinimo: parsed.data.estoqueMinimo,
-        valorPago: parsed.data.valorPago,
+        valorPago: valorPagoClean,
         qtdValorPago: qtdRef,
         custoMedioUnitario: custoUnit,
       },
@@ -69,8 +71,9 @@ export async function registrarCompraAction(
   try {
     await prisma.$transaction(async (tx) => {
       const insumo = await tx.insumo.findUniqueOrThrow({ where: { id: insumoId } });
-      const custoUnitarioCompra = valorTotal / quantidadeComprada;
-      const novoEstoque = insumo.estoqueAtual + quantidadeComprada;
+      const valorTotalClean = roundMoney(valorTotal);
+      const custoUnitarioCompra = valorTotalClean / quantidadeComprada;
+      const novoEstoque = Number((insumo.estoqueAtual + quantidadeComprada).toFixed(4));
 
       const compra = await tx.compra.create({
         data: {
@@ -78,8 +81,8 @@ export async function registrarCompraAction(
           fornecedor,
           notaFiscal: notaFiscal || null,
           quantidadeComprada,
-          valorTotal,
-          custoUnitario: custoUnitarioCompra,
+          valorTotal: valorTotalClean,
+          custoUnitario: Number(custoUnitarioCompra.toFixed(6)),
           observacoes: observacoes || null,
         },
       });
@@ -89,7 +92,7 @@ export async function registrarCompraAction(
         where: { id: insumoId },
         data: {
           estoqueAtual: novoEstoque,
-          valorPago: valorTotal,
+          valorPago: valorTotalClean,
           qtdValorPago: quantidadeComprada,
           custoMedioUnitario: Number(custoUnitarioCompra.toFixed(6)),
         },
@@ -148,8 +151,8 @@ export async function editarInsumoAction(
         custoMedioUnitario: Number((valorPago / qtdValorPago).toFixed(6)),
       },
     });
-    revalidatePath("/cozinha");
-    revalidatePath("/estoque-loja");
+    revalidatePath("/compras");
+    revalidatePath("/estoque");
     revalidatePath("/producao");
     revalidatePath("/");
     return { ok: true };
@@ -195,7 +198,8 @@ export async function ajustarEstoqueInsumoAction(
       });
     });
 
-    revalidatePath("/cozinha");
+    revalidatePath("/compras");
+    revalidatePath("/estoque");
     revalidatePath("/producao");
     revalidatePath("/");
     return { ok: true };
@@ -213,8 +217,8 @@ export async function desativarInsumoAction(insumoId: string) {
       where: { id: insumoId },
       data: { ativo: false },
     });
-    revalidatePath("/cozinha");
-    revalidatePath("/estoque-loja");
+    revalidatePath("/compras");
+    revalidatePath("/estoque");
     revalidatePath("/");
     return { ok: true };
   } catch {
@@ -230,16 +234,19 @@ export async function estornarCompraAction(compraId: string) {
         include: { insumo: true },
       });
 
-      if (compra.insumo.estoqueAtual < compra.quantidadeComprada) {
+      const updated = await tx.insumo.updateMany({
+        where: {
+          id: compra.insumoId,
+          estoqueAtual: { gte: compra.quantidadeComprada },
+        },
+        data: { estoqueAtual: { decrement: compra.quantidadeComprada } },
+      });
+
+      if (updated.count === 0) {
         throw new Error(
           `Não é possível estornar: o estoque atual de "${compra.insumo.nome}" é menor que a quantidade comprada.`
         );
       }
-
-      await tx.insumo.update({
-        where: { id: compra.insumoId },
-        data: { estoqueAtual: { decrement: compra.quantidadeComprada } },
-      });
 
       await tx.movimentacaoEstoque.create({
         data: {
@@ -252,9 +259,28 @@ export async function estornarCompraAction(compraId: string) {
       });
 
       await tx.compra.delete({ where: { id: compraId } });
+
+      // Restaura o valorPago e custo unitário da compra anterior mais recente (se existir)
+      const compraAnterior = await tx.compra.findFirst({
+        where: { insumoId: compra.insumoId },
+        orderBy: [{ dataCompra: "desc" }, { createdAt: "desc" }],
+      });
+
+      if (compraAnterior) {
+        await tx.insumo.update({
+          where: { id: compra.insumoId },
+          data: {
+            valorPago: compraAnterior.valorTotal,
+            qtdValorPago: compraAnterior.quantidadeComprada,
+            custoMedioUnitario: Number(compraAnterior.custoUnitario.toFixed(6)),
+          },
+        });
+      }
     });
 
-    revalidatePath("/cozinha");
+    revalidatePath("/compras");
+    revalidatePath("/estoque");
+    revalidatePath("/producao");
     revalidatePath("/relatorios");
     revalidatePath("/");
     return { ok: true };

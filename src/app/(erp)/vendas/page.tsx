@@ -15,7 +15,7 @@ export default async function VendasPage({
   const { semana } = await searchParams;
   const week = getOperationalWeekRange(parseIsoDateLocal(semana));
 
-  const [produtos, vendas] = await Promise.all([
+  const [produtos, complementos, vendas] = await Promise.all([
     prisma.produto.findMany({
       where: { ativo: true },
       orderBy: { nome: "asc" },
@@ -24,7 +24,25 @@ export default async function VendasPage({
         nome: true,
         categoria: true,
         precoVenda: true,
+        complementosGratis: true,
         estoqueAtual: true,
+      },
+    }),
+    prisma.complemento.findMany({
+      where: { ativo: true },
+      orderBy: [{ premium: "asc" }, { nome: "asc" }],
+      select: {
+        id: true,
+        nome: true,
+        quantidade: true,
+        precoExtra: true,
+        premium: true,
+        insumo: {
+          select: {
+            unidadeMedida: true,
+            estoqueAtual: true,
+          },
+        },
       },
     }),
     prisma.venda.findMany({
@@ -32,7 +50,14 @@ export default async function VendasPage({
       orderBy: { dataVenda: "desc" },
       include: {
         itens: {
-          include: { produto: { select: { nome: true } } },
+          include: {
+            produto: { select: { nome: true } },
+            complementos: {
+              include: {
+                complemento: { select: { nome: true, premium: true } },
+              },
+            },
+          },
         },
       },
     }),
@@ -41,6 +66,7 @@ export default async function VendasPage({
   return (
     <VendasClient
       produtos={produtos}
+      complementos={complementos}
       vendas={vendas.map((v) => ({
         ...v,
         dataVenda: v.dataVenda.toISOString(),

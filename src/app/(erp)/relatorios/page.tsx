@@ -19,7 +19,10 @@ export default async function RelatoriosPage({
 
   const [vendas, compras, ordens] = await Promise.all([
     prisma.venda.findMany({
-      where: { dataVenda: { gte: period.start, lte: period.end } },
+      where: {
+        dataVenda: { gte: period.start, lte: period.end },
+        status: "CONCLUIDA",
+      },
       include: {
         itens: {
           include: { produto: { select: { id: true, nome: true } } },
