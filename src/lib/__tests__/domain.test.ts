@@ -14,6 +14,8 @@ import {
 import { buildPeriodBuckets, getReportPeriodRange } from "../report-periods";
 import { addMoney, mulMoney, percentOfMoney, subMoney } from "../money";
 import { buildChannelBreakdown } from "../channel-breakdown";
+import { calcularCmvPeriodo, calcularCurvaABC } from "../curva-abc";
+import { pluralize } from "../formatters";
 
 function runTests() {
   // 1. Semana Operacional em America/Sao_Paulo: Quinta 00:00 até Quarta 23:59:59.999
@@ -188,7 +190,54 @@ function runTests() {
   assert.equal(breakdownIfood.insumosUsados.find((i) => i.insumoId === "acai")?.quantidadeUsada, 630);
   assert.equal(breakdownIfood.insumosUsados.find((i) => i.insumoId === "nutella")?.quantidadeUsada, 30);
 
-  console.log("✅ Todos os testes de domínio (Fuso SP, Centavos, Semana Qui–Qua, Períodos, Produção e Canais) passaram!");
+  // 6. Pluralização correta
+  assert.equal(pluralize(0, "venda", "vendas"), "0 vendas");
+  assert.equal(pluralize(1, "venda", "vendas"), "1 venda");
+  assert.equal(pluralize(4, "venda", "vendas"), "4 vendas");
+  assert.equal(pluralize(1, "item", "itens"), "1 item");
+  assert.equal(pluralize(4, "item", "itens"), "4 itens");
+  assert.equal(pluralize(1, "insumo", "insumos"), "1 insumo");
+  assert.equal(pluralize(8, "insumo", "insumos"), "8 insumos");
+
+  // 7. CMV Operacional & Curva ABC (Saipos)
+  const vendasAbc = [
+    {
+      canal: "IFOOD",
+      valorTotal: 100,
+      taxaAppValor: 12,
+      valorLiquido: 88,
+      itens: [
+        {
+          produtoId: "p1",
+          quantidade: 2,
+          subtotal: 80,
+          // custoUnitarioSnapshot já inclui o custo do complemento (10 + 1.5 = 11.5 -> 2 * 11.5 = 23)
+          custoUnitarioSnapshot: 11.5,
+          produto: { nome: "Copo 500ml", categoria: "COPO" },
+          complementos: [
+            { quantidade: 30, complemento: { insumo: { custoMedioUnitario: 0.1 } } },
+          ],
+        },
+        {
+          produtoId: "p2",
+          quantidade: 1,
+          subtotal: 20,
+          custoUnitarioSnapshot: 5,
+          produto: { nome: "Garrafinha 300ml", categoria: "BEBIDA" },
+          complementos: [],
+        },
+      ],
+    },
+  ];
+  assert.equal(calcularCmvPeriodo(vendasAbc), 28); // (2*10 + 3) + (1*5) = 28
+  const abc = calcularCurvaABC(vendasAbc, "IFOOD");
+  assert.equal(abc.length, 2);
+  assert.equal(abc[0]?.produtoId, "p1");
+  assert.equal(abc[0]?.classe, "A");
+  assert.equal(abc[0]?.receitaLiquida, 70.4); // 80 * 0.88
+  assert.equal(abc[0]?.margemBruta, 47.4); // 70.4 - 23
+
+  console.log("✅ Todos os testes de domínio (Fuso SP, Centavos, Semana Qui–Qua, Períodos, Produção, Canais, Pluralização e Curva ABC/CMV) passaram!");
 }
 
 runTests();

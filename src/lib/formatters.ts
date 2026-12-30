@@ -41,3 +41,24 @@ export function formatDateTimeBR(date: Date | string): string {
     minute: "2-digit",
   }).format(d);
 }
+
+/**
+ * Helper simples de pluralização para textos da interface.
+ * Ex: pluralize(1, "venda", "vendas") -> "1 venda"
+ *     pluralize(4, "item", "itens") -> "4 itens"
+ */
+export function pluralize(
+  count: number,
+  singular: string,
+  plural: string
+): string {
+  return `${count} ${Math.abs(count) === 1 ? singular : plural}`;
+}
+
+export function pluralWord(
+  count: number,
+  singular: string,
+  plural: string
+): string {
+  return Math.abs(count) === 1 ? singular : plural;
+}

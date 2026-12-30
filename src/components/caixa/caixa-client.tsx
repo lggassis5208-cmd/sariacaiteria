@@ -136,6 +136,11 @@ export function CaixaClient({
   const [despForma, setDespForma] = useState("PIX");
   const [despGaveta, setDespGaveta] = useState(false);
 
+  // Modal de confirmação explicativa para estornar despesa
+  const [despEstornoAlvo, setDespEstornoAlvo] = useState<DespesaView | null>(
+    null
+  );
+
   // Fechar caixa
   const [operadorFechamento, setOperadorFechamento] = useState("");
   const [valorContado, setValorContado] = useState("");
@@ -179,10 +184,11 @@ export function CaixaClient({
         motivo: movMotivo,
       });
       if (res.ok) {
+        const val = Number(movValor || 0);
         toast.success(
           movTipo === "SANGRIA"
-            ? "Sangria registrada!"
-            : "Suprimento registrado!"
+            ? `Retirada de ${formatBRL(val)} registrada. Saiu da gaveta (não conta como despesa).`
+            : `Troco de ${formatBRL(val)} adicionado na gaveta.`
         );
         setMovValor("");
         setMovMotivo("");
@@ -215,10 +221,11 @@ export function CaixaClient({
         dataDespesaIso: diaIso,
       });
       if (res.ok) {
+        const val = Number(despValor || 0);
         toast.success(
           despGaveta
-            ? "Despesa lançada e abatida da gaveta!"
-            : "Despesa lançada!"
+            ? `Despesa "${despDesc}" (${formatBRL(val)}) lançada e descontada da gaveta.`
+            : `Despesa "${despDesc}" (${formatBRL(val)}) registrada nas Saídas.`
         );
         setDespDesc("");
         setDespValor("");
@@ -240,7 +247,9 @@ export function CaixaClient({
         observacoes: obsFechamento,
       });
       if (res.ok) {
-        toast.success("Caixa fechado com sucesso!");
+        toast.success(
+          `Caixa fechado! Contado: ${formatBRL(Number(valorContado || 0))} | Esperado: ${formatBRL(esperadoGavetaDia)}.`
+        );
         setValorContado("");
         setObsFechamento("");
       } else {
@@ -249,62 +258,73 @@ export function CaixaClient({
     });
   }
 
-  function handleExcluirDespesa(id: string) {
-    if (!confirm("Excluir esta despesa?")) return;
+  function confirmarEstornoDespesa() {
+    if (!despEstornoAlvo) return;
+    const alvo = despEstornoAlvo;
     startTransition(async () => {
-      const res = await excluirDespesaAction(id);
-      if (res.ok) toast.success("Despesa removida.");
-      else toast.error(res.error);
+      const res = await excluirDespesaAction(alvo.id);
+      if (res.ok) {
+        toast.success(
+          `Despesa "${alvo.descricao}" estornada. O valor saiu das Saídas${alvo.saiuDoCaixa ? " e voltou para a gaveta" : ""}.`
+        );
+        setDespEstornoAlvo(null);
+      } else {
+        toast.error(res.error);
+      }
     });
   }
 
   const renderConferenciaCard = (titulo: string, c: ConferenciaMeios) => (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle className="text-base">{titulo}</CardTitle>
+        <CardTitle className="text-sm font-semibold">{titulo}</CardTitle>
         <CardDescription>
           Apenas vendas concluídas (estornos não entram). Pix, cartão e apps conferidos fora da gaveta.
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-            <p className="text-xs font-semibold text-emerald-800">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
+          <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+            <p className="text-xs font-medium text-[#63636B]">
               Dinheiro (Gaveta)
             </p>
-            <p className="mt-1 text-xl font-extrabold text-emerald-900">
+            <p className="mt-1 text-xl font-semibold text-[#15803D]">
               {formatBRL(c.dinheiroBalcao)}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-            <p className="text-xs font-semibold text-slate-600">
+          <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+            <p className="text-xs font-medium text-[#63636B]">
               Pix + Cartões (Balcão)
             </p>
-            <p className="mt-1 text-xl font-extrabold text-slate-900">
+            <p className="mt-1 text-xl font-semibold text-[#18181B]">
               {formatBRL(c.pixBalcao + c.debitoBalcao + c.creditoBalcao)}
             </p>
-            <p className="text-[11px] text-slate-500">
+            <p className="mt-0.5 text-[11px] text-[#63636B]">
               Pix {formatBRL(c.pixBalcao)} · Déb {formatBRL(c.debitoBalcao)} · Créd{" "}
               {formatBRL(c.creditoBalcao)}
             </p>
           </div>
-          <div className="rounded-xl border border-red-200 bg-red-50/50 p-3">
-            <p className="text-xs font-semibold text-red-800">iFood (Líquido)</p>
-            <p className="mt-1 text-xl font-extrabold text-red-900">
+          <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#63636B]">
+              <span className="h-2 w-2 rounded-full bg-[#9F1239]" />
+              iFood (Líquido)
+            </p>
+            <p className="mt-1 text-xl font-semibold text-[#18181B]">
               {formatBRL(c.ifoodLiquido)}
             </p>
-            <p className="text-[11px] text-red-700/80">
+            <p className="mt-0.5 text-[11px] text-[#63636B]">
               Bruto: {formatBRL(c.ifoodBruto)}
             </p>
           </div>
-          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-            <p className="text-xs font-semibold text-amber-900">
+          <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#63636B]">
+              <span className="h-2 w-2 rounded-full bg-[#A16207]" />
               99Food · 2 Contas (Líq.)
             </p>
-            <p className="mt-1 text-xl font-extrabold text-amber-950">
+            <p className="mt-1 text-xl font-semibold text-[#18181B]">
               {formatBRL(c.loja991Liquido + c.loja992Liquido)}
             </p>
-            <p className="text-[11px] text-amber-800">
+            <p className="mt-0.5 text-[11px] text-[#63636B]">
               Conta 1: {formatBRL(c.loja991Liquido)} · Conta 2:{" "}
               {formatBRL(c.loja992Liquido)}
             </p>
@@ -356,10 +376,10 @@ export function CaixaClient({
         <div className="space-y-6">
           {/* Status / Abertura do Caixa do Dia */}
           {!caixaDia ? (
-            <Card className="border-2 border-purple-200 bg-purple-50/40">
+            <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <Unlock className="h-5 w-5 text-purple-800" />
+                <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                  <Unlock className="h-4 w-4 text-[#5B21B6]" />
                   Abrir Caixa do Dia ({diaIso})
                 </CardTitle>
                 <CardDescription>
@@ -394,36 +414,30 @@ export function CaixaClient({
                   <Button
                     type="submit"
                     size="lg"
-                    className="h-10 font-bold"
+                    className="min-h-[48px] text-base font-semibold"
                     disabled={isPending}
                   >
                     <Unlock className="h-4 w-4" />
-                    {isPending ? "Abrindo..." : "Abrir Caixa"}
+                    {isPending ? "Abrindo..." : "Abrir caixa"}
                   </Button>
                 </form>
               </CardContent>
             </Card>
           ) : (
             <>
-              {/* Painel da Gaveta em Dinheiro */}
-              <Card
-                className={
-                  caixaDia.status === "FECHADO"
-                    ? "border-slate-300 bg-slate-50/70"
-                    : "border-2 border-purple-300 bg-white"
-                }
-              >
+              {/* Painel da Gaveta em Dinheiro (sóbrio) */}
+              <Card>
                 <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
                   <div>
-                    <CardTitle className="flex items-center gap-2 text-base">
+                    <CardTitle className="flex items-center gap-2 text-base font-semibold">
                       {caixaDia.status === "ABERTO" ? (
-                        <Unlock className="h-4 w-4 text-emerald-600" />
+                        <Unlock className="h-4 w-4 text-[#15803D]" />
                       ) : (
-                        <Lock className="h-4 w-4 text-slate-600" />
+                        <Lock className="h-4 w-4 text-[#63636B]" />
                       )}
-                      Gaveta em Dinheiro — Dia {caixaDia.dataReferencia}
+                      Gaveta em dinheiro — {caixaDia.dataReferencia}
                     </CardTitle>
-                    <CardDescription>
+                    <CardDescription className="text-sm">
                       Aberto por {caixaDia.operadorAbertura} às{" "}
                       {formatDateTimeBR(caixaDia.abertoEm)}
                     </CardDescription>
@@ -434,80 +448,82 @@ export function CaixaClient({
                     }
                     className="px-3 py-1 text-xs"
                   >
-                    {caixaDia.status}
+                    {caixaDia.status === "ABERTO" ? "Caixa aberto" : "Caixa fechado"}
                   </Badge>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                    <div className="rounded-lg border border-slate-200 bg-white p-3">
-                      <p className="text-[11px] text-slate-500">Troco Inicial</p>
-                      <p className="text-base font-bold text-slate-900">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 tabular-nums">
+                    <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+                      <p className="text-xs text-[#63636B]">Troco inicial</p>
+                      <p className="mt-1 text-base font-semibold text-[#18181B]">
                         {formatBRL(caixaDia.valorAbertura)}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
-                      <p className="text-[11px] text-emerald-800">
-                        + Vendas Dinheiro
+                    <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+                      <p className="text-xs text-[#63636B]">
+                        + Vendas em dinheiro
                       </p>
-                      <p className="text-base font-bold text-emerald-800">
+                      <p className="mt-1 text-base font-semibold text-[#15803D]">
                         {formatBRL(conferenciaDia.dinheiroBalcao)}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
-                      <p className="text-[11px] text-emerald-800">
-                        + Suprimentos
+                    <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+                      <p className="text-xs text-[#63636B]">
+                        + Troco colocado
                       </p>
-                      <p className="text-base font-bold text-emerald-800">
+                      <p className="mt-1 text-base font-semibold text-[#15803D]">
                         {formatBRL(suprimentosDia)}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
-                      <p className="text-[11px] text-amber-800">− Sangrias</p>
-                      <p className="text-base font-bold text-amber-900">
+                    <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+                      <p className="text-xs text-[#63636B]">
+                        − Retiradas (Sangria)
+                      </p>
+                      <p className="mt-1 text-base font-semibold text-[#B45309]">
                         {formatBRL(sangriasDia)}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-rose-200 bg-rose-50/60 p-3">
-                      <p className="text-[11px] text-rose-800">
-                        − Despesas Gaveta
+                    <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+                      <p className="text-xs text-[#63636B]">
+                        − Despesas da gaveta
                       </p>
-                      <p className="text-base font-bold text-rose-800">
+                      <p className="mt-1 text-base font-semibold text-[#B91C1C]">
                         {formatBRL(despesasGavetaDia)}
                       </p>
                     </div>
-                    <div className="rounded-lg border-2 border-purple-900 bg-purple-950 p-3 text-white">
-                      <p className="text-[11px] text-purple-200">
-                        Esperado na Gaveta
+                    <div className="rounded-lg border border-[#5B21B6] bg-[#F7F7F8] p-3.5">
+                      <p className="text-xs font-medium text-[#63636B]">
+                        Esperado na gaveta
                       </p>
-                      <p className="text-lg font-extrabold">
+                      <p className="mt-1 text-lg font-semibold text-[#18181B]">
                         {formatBRL(esperadoGavetaDia)}
                       </p>
                     </div>
                   </div>
 
                   {caixaDia.status === "FECHADO" && (
-                    <div className="grid gap-3 sm:grid-cols-3 rounded-xl border border-slate-200 bg-white p-4">
+                    <div className="grid gap-3 sm:grid-cols-3 rounded-lg border border-[#E4E4E7] bg-[#F7F7F8] p-4 tabular-nums">
                       <div>
-                        <p className="text-xs text-slate-500">Esperado</p>
-                        <p className="text-xl font-bold text-slate-900">
+                        <p className="text-xs text-[#63636B]">Esperado</p>
+                        <p className="text-xl font-semibold text-[#18181B]">
                           {formatBRL(caixaDia.valorEsperadoDinheiro ?? 0)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-slate-500">Contado</p>
-                        <p className="text-xl font-bold text-purple-900">
+                        <p className="text-xs text-[#63636B]">Contado</p>
+                        <p className="text-xl font-semibold text-[#18181B]">
                           {formatBRL(caixaDia.valorContadoDinheiro ?? 0)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-slate-500">Diferença</p>
+                        <p className="text-xs text-[#63636B]">Diferença</p>
                         <p
-                          className={`text-xl font-extrabold ${
+                          className={`text-xl font-semibold ${
                             (caixaDia.diferencaDinheiro ?? 0) < 0
-                              ? "text-rose-600"
+                              ? "text-[#B91C1C]"
                               : (caixaDia.diferencaDinheiro ?? 0) > 0
-                                ? "text-amber-600"
-                                : "text-emerald-700"
+                                ? "text-[#B45309]"
+                                : "text-[#15803D]"
                           }`}
                         >
                           {(caixaDia.diferencaDinheiro ?? 0) > 0 ? "+" : ""}
@@ -519,16 +535,16 @@ export function CaixaClient({
                 </CardContent>
               </Card>
 
-              {/* Ações do Caixa Aberto: Sangria/Suprimento + Fechar Caixa */}
+              {/* Ações do Caixa Aberto: Retirar/Colocar dinheiro (secundário) + Fechar caixa (AÇÃO PRINCIPAL ROXA) */}
               {caixaDia.status === "ABERTO" && (
-                <div className="grid gap-6 lg:grid-cols-2">
+                <div className="grid gap-5 lg:grid-cols-2">
                   <Card>
                     <CardHeader className="pb-3">
-                      <CardTitle className="text-base">
-                        Sangria ou Suprimento na Gaveta
+                      <CardTitle className="text-base font-semibold">
+                        Retirar dinheiro ou colocar troco
                       </CardTitle>
-                      <CardDescription>
-                        Sangria retira dinheiro para o cofre/banco (não conta como despesa). Suprimento coloca troco.
+                      <CardDescription className="text-sm">
+                        Retirada (sangria) tira dinheiro para o cofre/banco sem contar como despesa. Colocar troco (suprimento) reforça a gaveta.
                       </CardDescription>
                     </CardHeader>
                     <CardContent>
@@ -537,32 +553,32 @@ export function CaixaClient({
                           <button
                             type="button"
                             onClick={() => setMovTipo("SANGRIA")}
-                            className={`flex items-center justify-center gap-2 rounded-xl border-2 py-2.5 text-xs font-bold cursor-pointer ${
+                            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border text-sm font-medium cursor-pointer ${
                               movTipo === "SANGRIA"
-                                ? "border-amber-600 bg-amber-500 text-slate-950"
-                                : "border-slate-200 bg-white text-slate-700"
+                                ? "border-[#5B21B6] bg-[#F7F7F8] text-[#18181B] font-semibold ring-1 ring-[#5B21B6]"
+                                : "border-[#E4E4E7] bg-white text-[#63636B]"
                             }`}
                           >
-                            <ArrowDownCircle className="h-4 w-4" />
-                            Sangria (Retirar)
+                            <ArrowDownCircle className="h-4 w-4 text-[#B45309]" />
+                            Retirar (Sangria)
                           </button>
                           <button
                             type="button"
                             onClick={() => setMovTipo("SUPRIMENTO")}
-                            className={`flex items-center justify-center gap-2 rounded-xl border-2 py-2.5 text-xs font-bold cursor-pointer ${
+                            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border text-sm font-medium cursor-pointer ${
                               movTipo === "SUPRIMENTO"
-                                ? "border-emerald-700 bg-emerald-600 text-white"
-                                : "border-slate-200 bg-white text-slate-700"
+                                ? "border-[#5B21B6] bg-[#F7F7F8] text-[#18181B] font-semibold ring-1 ring-[#5B21B6]"
+                                : "border-[#E4E4E7] bg-white text-[#63636B]"
                             }`}
                           >
-                            <ArrowUpCircle className="h-4 w-4" />
-                            Suprimento (Colocar)
+                            <ArrowUpCircle className="h-4 w-4 text-[#15803D]" />
+                            Colocar troco
                           </button>
                         </div>
 
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1.5">
-                            <Label>Valor (R$)</Label>
+                            <Label className="text-sm">Valor (R$)</Label>
                             <Input
                               type="number"
                               step="0.01"
@@ -570,15 +586,17 @@ export function CaixaClient({
                               value={movValor}
                               onChange={(e) => setMovValor(e.target.value)}
                               placeholder="50.00"
+                              className="h-11 text-sm"
                               required
                             />
                           </div>
                           <div className="space-y-1.5">
-                            <Label>Motivo</Label>
+                            <Label className="text-sm">Motivo</Label>
                             <Input
                               value={movMotivo}
                               onChange={(e) => setMovMotivo(e.target.value)}
                               placeholder="Ex: Guardar no cofre / Troco"
+                              className="h-11 text-sm"
                               required
                             />
                           </div>
@@ -586,22 +604,25 @@ export function CaixaClient({
 
                         <Button
                           type="submit"
-                          className="w-full h-10"
+                          variant="outline"
+                          className="w-full min-h-[44px] text-sm font-semibold"
                           disabled={isPending}
                         >
-                          Registrar {movTipo === "SANGRIA" ? "Sangria" : "Suprimento"}
+                          {movTipo === "SANGRIA"
+                            ? "Registrar retirada da gaveta"
+                            : "Registrar troco na gaveta"}
                         </Button>
                       </form>
                     </CardContent>
                   </Card>
 
-                  <Card className="border-purple-200">
+                  <Card>
                     <CardHeader className="pb-3">
-                      <CardTitle className="flex items-center gap-2 text-base">
-                        <Lock className="h-4 w-4 text-purple-800" />
-                        Fechar Caixa do Dia
+                      <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                        <Lock className="h-4 w-4 text-[#5B21B6]" />
+                        Fechar caixa do dia
                       </CardTitle>
-                      <CardDescription>
+                      <CardDescription className="text-sm">
                         Conte o dinheiro físico da gaveta e compare com o esperado ({formatBRL(esperadoGavetaDia)}).
                       </CardDescription>
                     </CardHeader>
@@ -609,7 +630,7 @@ export function CaixaClient({
                       <form onSubmit={handleFecharCaixa} className="space-y-3.5">
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1.5">
-                            <Label>Quem está fechando</Label>
+                            <Label className="text-sm">Quem está fechando</Label>
                             <Input
                               value={operadorFechamento}
                               onChange={(e) =>
@@ -916,13 +937,14 @@ export function CaixaClient({
                           {!d.caixaFechado && (
                             <Button
                               type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => handleExcluirDespesa(d.id)}
+                              variant="outline"
+                              size="sm"
+                              className="min-h-[40px] text-[#B91C1C]"
+                              onClick={() => setDespEstornoAlvo(d)}
                               disabled={isPending}
                             >
-                              <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Estornar
                             </Button>
                           )}
                         </TableCell>
@@ -933,6 +955,54 @@ export function CaixaClient({
               </Table>
             </CardContent>
           </Card>
+        </div>
+      )}
+
+      {/* Modal explicativo de estorno de despesa */}
+      {despEstornoAlvo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setDespEstornoAlvo(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-lg border border-[#E4E4E7] bg-white p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h3 className="text-base font-semibold text-[#18181B]">
+                Estornar despesa &quot;{despEstornoAlvo.descricao}&quot;?
+              </h3>
+              <p className="mt-1 text-sm text-[#63636B]">
+                Valor de {formatBRL(despEstornoAlvo.valor)}. Ao confirmar:
+              </p>
+            </div>
+            <ul className="space-y-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F8] p-3.5 text-sm text-[#18181B] list-disc list-inside">
+              <li>O valor sai das Saídas do Dashboard e do Caixa.</li>
+              {despEstornoAlvo.saiuDoCaixa && (
+                <li>O dinheiro volta para o valor esperado na gaveta.</li>
+              )}
+              <li>O registro fica guardado como estornado no histórico.</li>
+            </ul>
+            <div className="flex gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1 min-h-[44px]"
+                onClick={() => setDespEstornoAlvo(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                className="flex-1 min-h-[44px]"
+                disabled={isPending}
+                onClick={confirmarEstornoDespesa}
+              >
+                {isPending ? "Estornando..." : "Sim, estornar despesa"}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -178,7 +178,7 @@ export function ProducaoClient({
       });
       if (res.ok) {
         toast.success(
-          `Ordem ${res.data?.codigo} concluída! Estoque Cozinha baixado e Estoque Loja abastecido.`
+          `Produção ${res.data?.codigo} registrada. Entraram ${quantidadeReal} un de ${produtoAtual.nome} na Loja e os ingredientes saíram da Cozinha.`
         );
         setBaixasMap({});
         setQuantidadeReal("");
@@ -211,8 +211,8 @@ export function ProducaoClient({
           <CardHeader>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <ArrowRightLeft className="h-4 w-4 text-purple-700" />
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                  <ArrowRightLeft className="h-4 w-4 text-[#63636B]" />
                   Nova Ordem de Produção (Cozinha → Loja)
                 </CardTitle>
                 <CardDescription>
@@ -352,67 +352,61 @@ export function ProducaoClient({
                 </div>
               </div>
 
-              <Button type="submit" className="w-full" disabled={isPending}>
+              <Button
+                type="submit"
+                className="w-full min-h-[48px] text-base font-semibold"
+                disabled={isPending}
+              >
                 <Factory className="h-4 w-4" />
-                {isPending
-                  ? "Processando Transformação..."
-                  : "Confirmar Ordem de Produção"}
+                {isPending ? "Registrando produção..." : "Registrar produção"}
               </Button>
             </form>
           </CardContent>
         </Card>
 
-        {/* Painel ao vivo de Desvio de Rendimento */}
-        <Card className="lg:col-span-5 border-purple-200/80 bg-gradient-to-b from-purple-50/50 to-white">
+        {/* Painel ao vivo de Quanto deveria render vs. Real */}
+        <Card className="lg:col-span-5">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Calculator className="h-4 w-4 text-purple-700" />
-              Apuração de Desvio de Rendimento
+            <CardTitle className="flex items-center gap-2 text-base font-semibold">
+              <Calculator className="h-4 w-4 text-[#63636B]" />
+              Conferência de Rendimento
             </CardTitle>
-            <CardDescription>
-              Cálculo em tempo real: Rendimento Teórico vs. Produção Real
+            <CardDescription className="text-sm">
+              Quanto deveria render comparado ao que realmente rendeu
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             {previewCalculo ? (
               <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                    <p className="text-[11px] font-medium uppercase text-slate-500">
-                      Rendimento Teórico
+                <div className="grid grid-cols-2 gap-3 tabular-nums">
+                  <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+                    <p className="text-xs font-medium text-[#63636B]">
+                      Quanto deveria render
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-slate-900">
+                    <p className="mt-1 text-2xl font-semibold text-[#18181B]">
                       {formatNumber(previewCalculo.rendimentoTeoricoExato, 2)}
                     </p>
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-xs text-[#63636B]">
                       ≈ {previewCalculo.rendimentoTeoricoInteiro} un inteiras
                     </p>
                   </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                    <p className="text-[11px] font-medium uppercase text-slate-500">
-                      Produção Real
+                  <div className="rounded-lg border border-[#E4E4E7] bg-white p-3.5">
+                    <p className="text-xs font-medium text-[#63636B]">
+                      Rendeu de verdade
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-purple-900">
+                    <p className="mt-1 text-2xl font-semibold text-[#18181B]">
                       {quantidadeReal || 0} un
                     </p>
-                    <p className="text-[11px] text-slate-400">
-                      Entrará no Estoque Loja
+                    <p className="text-xs text-[#63636B]">
+                      Entra no estoque da Loja
                     </p>
                   </div>
                 </div>
 
-                <div
-                  className={`rounded-xl border p-4 ${
-                    previewCalculo.classificacao === "CRITICO"
-                      ? "border-rose-200 bg-rose-50 text-rose-900"
-                      : previewCalculo.classificacao === "ALERTA"
-                        ? "border-amber-200 bg-amber-50 text-amber-900"
-                        : "border-emerald-200 bg-emerald-50 text-emerald-900"
-                  }`}
-                >
+                <div className="rounded-lg border border-[#E4E4E7] bg-[#F7F7F8] p-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wide">
-                      Desvio Calculado
+                    <span className="text-xs font-semibold uppercase tracking-wide text-[#63636B]">
+                      Diferença / Perda
                     </span>
                     <Badge
                       variant={

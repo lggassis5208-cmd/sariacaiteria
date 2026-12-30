@@ -114,19 +114,27 @@ export async function registrarDespesaService(
     valor: number;
     formaPagamento: string;
     saiuDoCaixa: boolean;
+    statusPagamento?: "PAGO" | "PENDENTE";
+    dataVencimentoIso?: string;
     dataDespesaIso?: string;
     observacoes?: string;
   }
 ) {
+  const statusPagamento = input.statusPagamento ?? "PAGO";
+  const saiuEfetivo = statusPagamento === "PAGO" ? input.saiuDoCaixa : false;
   const dataRef = input.dataDespesaIso || formatIsoDateLocal(new Date());
   const dataDespesa = input.dataDespesaIso
     ? parseIsoDateLocal(input.dataDespesaIso)
     : new Date();
+  const dataVencimento = input.dataVencimentoIso
+    ? parseIsoDateLocal(input.dataVencimentoIso)
+    : null;
+  const dataPagamento = statusPagamento === "PAGO" ? dataDespesa : null;
 
   return db.$transaction(async (tx) => {
     let caixaSessaoId: string | null = null;
 
-    if (input.saiuDoCaixa) {
+    if (saiuEfetivo) {
       const caixaDia = await tx.caixaSessao.findUnique({
         where: { dataReferencia: dataRef },
       });
@@ -143,11 +151,54 @@ export async function registrarDespesaService(
         descricao: input.descricao,
         categoria: input.categoria,
         valor: roundMoney(input.valor),
-        formaPagamento: input.saiuDoCaixa ? "DINHEIRO" : input.formaPagamento,
-        saiuDoCaixa: input.saiuDoCaixa,
+        formaPagamento: saiuEfetivo ? "DINHEIRO" : input.formaPagamento,
+        statusPagamento,
+        dataVencimento,
+        dataPagamento,
+        saiuDoCaixa: saiuEfetivo,
         caixaSessaoId,
         dataDespesa,
         observacoes: input.observacoes || null,
+      },
+    });
+  });
+}
+
+export async function darBaixaDespesaService(
+  db: PrismaClient,
+  despesaId: string,
+  saiuDoCaixa = false
+) {
+  return db.$transaction(async (tx) => {
+    const despesa = await tx.despesa.findUniqueOrThrow({
+      where: { id: despesaId },
+    });
+    if (despesa.statusPagamento === "PAGO") {
+      throw new Error("Esta despesa já está marcada como paga.");
+    }
+
+    let caixaSessaoId: string | null = null;
+    if (saiuDoCaixa) {
+      const hojeRef = formatIsoDateLocal(new Date());
+      const caixaHoje = await tx.caixaSessao.findUnique({
+        where: { dataReferencia: hojeRef },
+      });
+      if (!caixaHoje || caixaHoje.status !== "ABERTO") {
+        throw new Error(
+          `Para baixar despesa pela gaveta hoje (${hojeRef}), o caixa de hoje precisa estar ABERTO.`
+        );
+      }
+      caixaSessaoId = caixaHoje.id;
+    }
+
+    return tx.despesa.update({
+      where: { id: despesaId },
+      data: {
+        statusPagamento: "PAGO",
+        dataPagamento: new Date(),
+        saiuDoCaixa,
+        formaPagamento: saiuDoCaixa ? "DINHEIRO" : despesa.formaPagamento,
+        caixaSessaoId,
       },
     });
   });
@@ -160,13 +211,21 @@ export async function excluirDespesaService(db: PrismaClient, despesaId: string)
       include: { caixaSessao: true },
     });
 
+    if (despesa.status === "ESTORNADA") {
+      throw new Error("Esta despesa já foi estornada.");
+    }
+
     if (despesa.caixaSessao && despesa.caixaSessao.status === "FECHADO") {
       throw new Error(
-        "Não é possível excluir uma despesa vinculada a um caixa já fechado."
+        "Não é possível estornar uma despesa vinculada a um caixa já fechado."
       );
     }
 
-    await tx.despesa.delete({ where: { id: despesaId } });
+    // Regra 4: não apaga movimentação/despesa; marca como ESTORNADA
+    await tx.despesa.update({
+      where: { id: despesaId },
+      data: { status: "ESTORNADA" },
+    });
   });
 }
 
@@ -223,7 +282,14 @@ export async function fecharCaixaService(
     );
     const despesasGaveta = addMoney(
       0,
-      ...caixa.despesas.filter((d) => d.saiuDoCaixa).map((d) => d.valor)
+      ...caixa.despesas
+        .filter(
+          (d) =>
+            d.status !== "ESTORNADA" &&
+            d.saiuDoCaixa &&
+            d.statusPagamento !== "PENDENTE"
+        )
+        .map((d) => d.valor)
     );
 
     const esperado = calcularEsperadoGaveta({

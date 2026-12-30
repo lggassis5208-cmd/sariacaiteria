@@ -31,8 +31,14 @@ export default async function RelatoriosPage({
       orderBy: { dataVenda: "desc" },
     }),
     prisma.compra.findMany({
-      where: { dataCompra: { gte: period.start, lte: period.end } },
-      include: { insumo: { select: { nome: true, unidadeMedida: true } } },
+      where: {
+        status: "ATIVA",
+        dataCompra: { gte: period.start, lte: period.end },
+      },
+      include: {
+        insumo: { select: { nome: true, unidadeMedida: true } },
+        produto: { select: { nome: true } },
+      },
       orderBy: { dataCompra: "desc" },
     }),
     prisma.ordemProducao.findMany({
@@ -76,82 +82,87 @@ export default async function RelatoriosPage({
       </Suspense>
 
       {/* Barra de Fechamento Completo */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-purple-200/80 bg-white px-5 py-3.5 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E4E4E7] bg-white px-5 py-4">
         <div>
-          <p className="text-sm font-semibold text-slate-900">
-            Consolidado Gerencial ({period.type}) · {period.label}
+          <p className="text-sm font-semibold text-[#18181B]">
+            Resumo do período ({period.type}) · {period.label}
           </p>
-          <p className="text-xs text-slate-500">
-            Exporte o pacote completo (Vendas, Compras, Produção e Posição de Estoques) ou exporte individualmente abaixo.
+          <p className="text-xs text-[#63636B]">
+            Baixe a planilha completa com vendas, compras, produção e saldos do estoque.
           </p>
         </div>
         <a
           href={`/api/relatorios/fechamento-csv?periodo=${period.type}&ref=${period.isoRef}&tipo=COMPLETO`}
           download
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-purple-800 px-4 text-sm font-medium text-white shadow-xs transition-colors hover:bg-purple-900"
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#5B21B6] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#4C1D95]"
         >
           <Download className="h-4 w-4" />
-          Exportar Fechamento Completo (CSV)
+          Baixar planilha (Excel/CSV)
         </a>
       </div>
 
       {/* KPIs do Período */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs uppercase text-slate-500">
-              Faturamento Bruto
+            <CardTitle className="text-xs font-medium text-[#63636B]">
+              Total vendido
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold text-slate-900">
+            <p className="text-2xl font-semibold text-[#18181B]">
               {formatBRL(faturamentoBruto)}
             </p>
-            <p className="text-xs text-rose-600">
-              Taxas de Apps: − {formatBRL(taxasApp)}
+            <p className="text-xs text-[#B91C1C]">
+              Taxas dos apps: − {formatBRL(taxasApp)}
             </p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs uppercase text-slate-500">
-              Faturamento Líquido
+            <CardTitle className="text-xs font-medium text-[#63636B]">
+              Ficou para a loja
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold text-purple-900">
+            <p className="text-2xl font-semibold text-[#18181B]">
               {formatBRL(faturamentoLiquido)}
             </p>
-            <p className="text-xs text-slate-500">
-              {vendas.length} venda(s) no período
+            <p className="text-xs text-[#63636B]">
+              {vendas.length} {vendas.length === 1 ? "venda" : "vendas"} no período
             </p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs uppercase text-slate-500">
-              CMV Estimado
+            <CardTitle className="text-xs font-medium text-[#63636B]">
+              Custo do que vendeu
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold text-slate-900">
+            <p className="text-2xl font-semibold text-[#18181B]">
               {formatBRL(cmvTotal)}
             </p>
-            <p className="text-xs text-slate-500">Custo pela Ficha Técnica</p>
+            <p className="text-xs text-[#63636B]">Baseado nas receitas cadastradas</p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs uppercase text-slate-500">
-              Lucro & Margem Líquida
+            <CardTitle className="text-xs font-medium text-[#63636B]">
+              Margem Bruta
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold text-emerald-700">
-              {formatBRL(lucroBruto)}
-            </p>
-            <p className="text-xs text-slate-500">
-              Margem: <strong>{formatNumber(margem, 1)}%</strong>
+            <div className="flex items-baseline gap-2">
+              <p className="text-2xl font-semibold text-[#15803D]">
+                {formatBRL(lucroBruto)}
+              </p>
+              <span className="text-xs font-medium text-[#15803D]">
+                {formatNumber(margem, 1)}% de margem
+              </span>
+            </div>
+            <p className="text-xs text-[#63636B]">
+              Ficou na loja menos o custo do que vendeu
             </p>
           </CardContent>
         </Card>
@@ -180,8 +191,8 @@ export default async function RelatoriosPage({
         compras={compras.map((c) => ({
           id: c.id,
           dataCompra: c.dataCompra.toISOString(),
-          insumoNome: c.insumo.nome,
-          unidadeMedida: c.insumo.unidadeMedida,
+          insumoNome: c.insumo?.nome ?? c.produto?.nome ?? "Item",
+          unidadeMedida: c.insumo?.unidadeMedida ?? "UN",
           fornecedor: c.fornecedor,
           notaFiscal: c.notaFiscal,
           quantidadeComprada: c.quantidadeComprada,

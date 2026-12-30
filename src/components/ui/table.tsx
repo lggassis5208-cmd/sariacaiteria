@@ -8,7 +8,7 @@ export function Table({
   return (
     <div className="relative w-full overflow-x-auto">
       <table
-        className={cn("w-full caption-bottom text-sm", className)}
+        className={cn("w-full caption-bottom text-sm tabular-nums", className)}
         {...props}
       />
     </div>
@@ -21,7 +21,7 @@ export function TableHeader({
 }: React.HTMLAttributes<HTMLTableSectionElement>) {
   return (
     <thead
-      className={cn("[&_tr]:border-b border-slate-200 bg-slate-50/70", className)}
+      className={cn("[&_tr]:border-b border-[#E4E4E7] bg-[#F7F7F8]", className)}
       {...props}
     />
   );
@@ -33,7 +33,7 @@ export function TableBody({
 }: React.HTMLAttributes<HTMLTableSectionElement>) {
   return (
     <tbody
-      className={cn("[&_tr:last-child]:border-0 divide-y divide-slate-100", className)}
+      className={cn("[&_tr:last-child]:border-0 divide-y divide-[#E4E4E7]", className)}
       {...props}
     />
   );
@@ -45,7 +45,7 @@ export function TableRow({
 }: React.HTMLAttributes<HTMLTableRowElement>) {
   return (
     <tr
-      className={cn("transition-colors hover:bg-slate-50/80", className)}
+      className={cn("transition-colors hover:bg-[#F7F7F8]/80", className)}
       {...props}
     />
   );
@@ -58,7 +58,7 @@ export function TableHead({
   return (
     <th
       className={cn(
-        "h-10 px-4 text-left align-middle font-medium text-xs uppercase tracking-wider text-slate-500",
+        "h-9 px-4 text-left align-middle font-medium text-[11px] uppercase tracking-wider text-[#63636B]",
         className
       )}
       {...props}
@@ -71,6 +71,6 @@ export function TableCell({
   ...props
 }: React.TdHTMLAttributes<HTMLTableCellElement>) {
   return (
-    <td className={cn("px-4 py-3 align-middle text-slate-700", className)} {...props} />
+    <td className={cn("px-4 py-2.5 align-middle text-[#18181B]", className)} {...props} />
   );
 }

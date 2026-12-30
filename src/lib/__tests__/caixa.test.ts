@@ -9,6 +9,7 @@ import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import {
   abrirCaixaService,
+  darBaixaDespesaService,
   excluirDespesaService,
   fecharCaixaService,
   registrarDespesaService,
@@ -164,12 +165,45 @@ async function main() {
       /caixa já fechado/
     );
 
-    // 8. Confirma que Total de Despesas (Dashboard) = 215 (15 + 200) e NÃO inclui sangria (50)
-    const todasDespesas = await db.despesa.findMany();
-    const totalDespesas = addMoney(0, ...todasDespesas.map((d) => d.valor));
-    assert.equal(totalDespesas, 215.0, "Sangria não pode entrar como despesa");
+    // 8. Despesa A PAGAR (PENDENTE) não deve somar nas Saídas Pagas nem sair da gaveta até a baixa
+    const despPrazo = await registrarDespesaService(db, {
+      descricao: "Boleto aluguel",
+      categoria: "ALUGUEL",
+      valor: 1500,
+      formaPagamento: "BOLETO",
+      saiuDoCaixa: true, // deve ser ignorado enquanto PENDENTE
+      statusPagamento: "PENDENTE",
+      dataVencimentoIso: "2026-12-30",
+      dataDespesaIso: dia,
+    });
+    assert.equal(despPrazo.statusPagamento, "PENDENTE");
+    assert.equal(despPrazo.saiuDoCaixa, false);
+    assert.equal(despPrazo.dataPagamento, null);
 
-    console.log("✅ Etapa 3 (Caixa Diário + Gaveta + Despesas + Sem Sangria nas Saídas) passou 100%!");
+    // Confirma que Total de Despesas PAGAS (Dashboard) = 215 (15 + 200), sem sangria (50) e sem pendente (1500)
+    const despesasPagasAntes = await db.despesa.findMany({
+      where: { statusPagamento: "PAGO" },
+    });
+    assert.equal(
+      addMoney(0, ...despesasPagasAntes.map((d) => d.valor)),
+      215.0,
+      "Sangria e despesas PENDENTES não podem entrar nas Saídas pagas"
+    );
+
+    // 9. Dar baixa na despesa pendente -> passa a contar nas Saídas Pagas (215 + 1500 = 1715)
+    const despBaixada = await darBaixaDespesaService(db, despPrazo.id, false);
+    assert.equal(despBaixada.statusPagamento, "PAGO");
+    assert.ok(despBaixada.dataPagamento !== null);
+
+    const despesasPagasDepois = await db.despesa.findMany({
+      where: { statusPagamento: "PAGO" },
+    });
+    assert.equal(
+      addMoney(0, ...despesasPagasDepois.map((d) => d.valor)),
+      1715.0
+    );
+
+    console.log("✅ Etapa 3 (Caixa Diário + Gaveta + Despesas + Prazo/Baixa + Sem Sangria nas Saídas) passou 100%!");
   } finally {
     await db.$disconnect();
     if (fs.existsSync(TEST_DB)) fs.unlinkSync(TEST_DB);

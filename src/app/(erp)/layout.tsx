@@ -28,11 +28,11 @@ export default async function ErpLayout({
   ).length;
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#F7F7F8]">
       <AppSidebar alertasCozinha={alertasCozinha} alertasLoja={alertasLoja} />
-      <div className="lg:pl-64 flex min-h-screen flex-col">
-        <AppTopbar />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+      <div className="lg:pl-60 flex min-h-screen flex-col">
+        <AppTopbar totalAlertas={alertasCozinha + alertasLoja} />
+        <main className="flex-1 p-4 sm:p-6 lg:p-7 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
       </div>

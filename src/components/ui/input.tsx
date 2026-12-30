@@ -9,7 +9,7 @@ export const Input = React.forwardRef<
     type={type}
     ref={ref}
     className={cn(
-      "flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-2xs transition-colors placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-600 disabled:cursor-not-allowed disabled:opacity-50",
+      "flex h-9 w-full rounded-lg border border-[#E4E4E7] bg-white px-3 py-1 text-sm text-[#18181B] transition-colors placeholder:text-[#A1A1AA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B21B6] disabled:cursor-not-allowed disabled:opacity-50",
       className
     )}
     {...props}
@@ -23,7 +23,7 @@ export const Label = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <label
     ref={ref}
-    className={cn("text-xs font-medium text-slate-700 leading-none", className)}
+    className={cn("text-xs font-medium text-[#63636B] leading-none", className)}
     {...props}
   />
 ));
@@ -36,7 +36,7 @@ export const Select = React.forwardRef<
   <select
     ref={ref}
     className={cn(
-      "flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-600 disabled:cursor-not-allowed disabled:opacity-50",
+      "flex h-9 w-full rounded-lg border border-[#E4E4E7] bg-white px-3 py-1 text-sm text-[#18181B] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B21B6] disabled:cursor-not-allowed disabled:opacity-50",
       className
     )}
     {...props}

@@ -14,7 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { formatBRL, formatNumber } from "@/lib/formatters";
+import { formatBRL, formatNumber, pluralize } from "@/lib/formatters";
 import {
   Card,
   CardContent,
@@ -53,13 +53,21 @@ export interface ProductionEfficiencyPoint {
 }
 
 const DONUT_COLORS = [
-  "#6b21a8", // Copos - Roxo Açaí
-  "#9333ea", // Potes - Roxo vibrante
-  "#f43f5e", // Barcas - Rosa/Açaí fruto
-  "#f59e0b", // Tigelas - Âmbar
-  "#10b981", // Taças - Esmeralda
-  "#64748b", // Adicionais - Slate
+  "#5B21B6",
+  "#9F1239",
+  "#A16207",
+  "#0F766E",
+  "#15803D",
+  "#71717A",
 ];
+
+function formatBRLAxis(value: number): string {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
 
 export function DashboardAnalyticsGrid({
   periodLabel,
@@ -82,40 +90,41 @@ export function DashboardAnalyticsGrid({
     desvioMedioPercent < -5 || opsComQuebraCritica > 0;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
-      {/* 1. Gráfico de Barras Empilhadas: Vendas por Canal (Balcão, iFood, Loja 99 1, Loja 99 2) */}
+    <div className="grid gap-5 lg:grid-cols-2">
+      {/* 1. Vendas por Canal */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
-            Vendas por Canal (Balcão · iFood · Loja 99 1 · Loja 99 2)
+          <CardTitle className="text-sm font-semibold">
+            Vendas por Canal
           </CardTitle>
           <CardDescription>
-            Faturamento empilhado por canal de venda · {periodLabel}
+            Faturamento empilhado por canal · {periodLabel}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="h-[270px] w-full">
+          <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={channelData}
-                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                margin={{ top: 8, right: 8, left: 4, bottom: 0 }}
               >
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#e2e8f0"
+                  stroke="#E4E4E7"
                   vertical={false}
                 />
                 <XAxis
                   dataKey="bucket"
-                  tick={{ fontSize: 11, fill: "#64748b" }}
+                  tick={{ fontSize: 11, fill: "#63636B" }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fontSize: 11, fill: "#64748b" }}
+                  tick={{ fontSize: 11, fill: "#63636B" }}
                   axisLine={false}
                   tickLine={false}
-                  tickFormatter={(v) => `R$${v}`}
+                  width={68}
+                  tickFormatter={(v) => formatBRLAxis(Number(v))}
                 />
                 <Tooltip
                   formatter={(value: unknown, name: unknown) => [
@@ -129,9 +138,10 @@ export function DashboardAnalyticsGrid({
                           : "Loja 99 2",
                   ]}
                   contentStyle={{
-                    borderRadius: "10px",
-                    border: "1px solid #e2e8f0",
+                    borderRadius: "8px",
+                    border: "1px solid #E4E4E7",
                     fontSize: "12px",
+                    boxShadow: "none",
                   }}
                 />
                 <Legend
@@ -149,27 +159,27 @@ export function DashboardAnalyticsGrid({
                 <Bar
                   dataKey="BALCAO"
                   stackId="canais"
-                  fill="#6b21a8"
-                  maxBarSize={42}
+                  fill="#5B21B6"
+                  maxBarSize={36}
                 />
                 <Bar
                   dataKey="IFOOD"
                   stackId="canais"
-                  fill="#dc2626"
-                  maxBarSize={42}
+                  fill="#9F1239"
+                  maxBarSize={36}
                 />
                 <Bar
                   dataKey="LOJA_99_1"
                   stackId="canais"
-                  fill="#eab308"
-                  maxBarSize={42}
+                  fill="#A16207"
+                  maxBarSize={36}
                 />
                 <Bar
                   dataKey="LOJA_99_2"
                   stackId="canais"
-                  fill="#f97316"
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={42}
+                  fill="#0F766E"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={36}
                 />
               </BarChart>
             </ResponsiveContainer>
@@ -177,68 +187,84 @@ export function DashboardAnalyticsGrid({
         </CardContent>
       </Card>
 
-      {/* 2. Gráfico de Barras Comparativas: Compras (Custo) vs. Vendas (Faturamento) */}
+      {/* 2. Compras vs. Vendas (Compras #A1A1AA, Vendas #5B21B6) */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
-            Compras (Custo) vs. Vendas (Faturamento)
+          <CardTitle className="text-sm font-semibold">
+            Compras vs. Vendas (Líquido)
           </CardTitle>
           <CardDescription>
-            Comparativo de entradas de caixa vs. desembolso de matéria-prima
+            Vendas líquidas comparadas às compras pagas no período
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="h-[270px] w-full">
+          <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={comprasVsVendasData}
-                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                margin={{ top: 8, right: 8, left: 4, bottom: 0 }}
               >
                 <CartesianGrid
                   strokeDasharray="3 3"
-                  stroke="#e2e8f0"
+                  stroke="#E4E4E7"
                   vertical={false}
                 />
                 <XAxis
                   dataKey="bucket"
-                  tick={{ fontSize: 11, fill: "#64748b" }}
+                  tick={{ fontSize: 11, fill: "#63636B" }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
-                  tick={{ fontSize: 11, fill: "#64748b" }}
+                  tick={{ fontSize: 11, fill: "#63636B" }}
                   axisLine={false}
                   tickLine={false}
-                  tickFormatter={(v) => `R$${v}`}
+                  width={68}
+                  tickFormatter={(v) => formatBRLAxis(Number(v))}
                 />
                 <Tooltip
-                  formatter={(value: unknown, name: unknown) => [
-                    formatBRL(Number(value ?? 0)),
-                    name === "vendas" ? "Vendas (Faturamento)" : "Compras (Custo)",
-                  ]}
+                  formatter={(
+                    value: unknown,
+                    name: unknown,
+                    item: { payload?: ComprasVsVendasPoint }
+                  ) => {
+                    const num = Number(value ?? 0);
+                    if (name === "vendas") {
+                      return [formatBRL(num), "Vendas (Líquido)"];
+                    }
+                    const vendasDia = item?.payload?.vendas ?? 0;
+                    const pctLabel =
+                      vendasDia > 0
+                        ? ` (${formatNumber((num / vendasDia) * 100, 1)}% das vendas)`
+                        : num > 0
+                          ? " (sem vendas no dia)"
+                          : "";
+                    return [`${formatBRL(num)}${pctLabel}`, "Compras"];
+                  }}
                   contentStyle={{
-                    borderRadius: "10px",
-                    border: "1px solid #e2e8f0",
+                    borderRadius: "8px",
+                    border: "1px solid #E4E4E7",
                     fontSize: "12px",
+                    boxShadow: "none",
                   }}
                 />
                 <Legend
                   wrapperStyle={{ fontSize: "12px" }}
                   formatter={(v) =>
-                    v === "vendas" ? "Vendas (Faturamento)" : "Compras (Custo)"
+                    v === "vendas" ? "Vendas (Líquido)" : "Compras"
                   }
                 />
                 <Bar
                   dataKey="vendas"
-                  fill="#6b21a8"
+                  fill="#5B21B6"
                   radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
+                  maxBarSize={26}
                 />
                 <Bar
                   dataKey="compras"
-                  fill="#ef4444"
+                  fill="#A1A1AA"
                   radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
+                  maxBarSize={26}
                 />
               </BarChart>
             </ResponsiveContainer>
@@ -246,10 +272,10 @@ export function DashboardAnalyticsGrid({
         </CardContent>
       </Card>
 
-      {/* 3. Gráfico de Rosca: Mix de Produtos mais vendidos */}
+      {/* 3. Mix de Produtos */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
+          <CardTitle className="text-sm font-semibold">
             Mix de Produtos Mais Vendidos
           </CardTitle>
           <CardDescription>
@@ -258,12 +284,12 @@ export function DashboardAnalyticsGrid({
         </CardHeader>
         <CardContent>
           {productMixData.length === 0 ? (
-            <div className="flex h-[270px] items-center justify-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-400">
+            <div className="flex h-[250px] items-center justify-center rounded-lg border border-dashed border-[#E4E4E7] text-xs text-[#63636B]">
               Nenhuma venda registrada neste período para compor o mix.
             </div>
           ) : (
             <div className="grid items-center gap-4 sm:grid-cols-2">
-              <div className="h-[240px] w-full">
+              <div className="h-[230px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -272,9 +298,9 @@ export function DashboardAnalyticsGrid({
                       nameKey="categoria"
                       cx="50%"
                       cy="50%"
-                      innerRadius={56}
-                      outerRadius={88}
-                      paddingAngle={3}
+                      innerRadius={54}
+                      outerRadius={84}
+                      paddingAngle={2}
                     >
                       {productMixData.map((entry, idx) => (
                         <Cell
@@ -284,28 +310,33 @@ export function DashboardAnalyticsGrid({
                       ))}
                     </Pie>
                     <Tooltip
-                      formatter={(value: unknown, _name: unknown, item: { payload?: ProductMixPoint }) => [
+                      formatter={(
+                        value: unknown,
+                        _name: unknown,
+                        item: { payload?: ProductMixPoint }
+                      ) => [
                         `${value} un (${formatBRL(item?.payload?.receita ?? 0)})`,
                         item?.payload?.categoria ?? "",
                       ]}
                       contentStyle={{
-                        borderRadius: "10px",
-                        border: "1px solid #e2e8f0",
+                        borderRadius: "8px",
+                        border: "1px solid #E4E4E7",
                         fontSize: "12px",
+                        boxShadow: "none",
                       }}
                     />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
-              <div className="space-y-2.5">
+              <div className="space-y-2 tabular-nums">
                 {productMixData.map((item, idx) => (
                   <div
                     key={item.categoria}
                     className="flex items-center justify-between text-xs"
                   >
-                    <span className="flex items-center gap-2 font-medium text-slate-700">
+                    <span className="flex items-center gap-2 font-medium text-[#18181B]">
                       <span
-                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        className="h-2 w-2 rounded-full shrink-0"
                         style={{
                           backgroundColor:
                             DONUT_COLORS[idx % DONUT_COLORS.length],
@@ -314,10 +345,10 @@ export function DashboardAnalyticsGrid({
                       {item.categoria}
                     </span>
                     <span className="text-right">
-                      <strong className="text-slate-900">
+                      <span className="font-semibold text-[#18181B]">
                         {item.quantidade} un
-                      </strong>{" "}
-                      <span className="text-slate-400">
+                      </span>{" "}
+                      <span className="text-[#63636B]">
                         ({formatBRL(item.receita)})
                       </span>
                     </span>
@@ -329,18 +360,12 @@ export function DashboardAnalyticsGrid({
         </CardContent>
       </Card>
 
-      {/* 4. Card/Gráfico de Eficiência de Produção: Teórico vs. Real (Alerta se quebra > 5%) */}
-      <Card
-        className={
-          alertaQuebraCritica
-            ? "border-rose-300 bg-rose-50/30"
-            : "border-emerald-200/80"
-        }
-      >
+      {/* 4. Eficiência de Produção */}
+      <Card>
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <CardTitle className="text-base">
+              <CardTitle className="text-sm font-semibold">
                 Eficiência de Produção (Teórico vs. Real)
               </CardTitle>
               <CardDescription>
@@ -348,12 +373,12 @@ export function DashboardAnalyticsGrid({
               </CardDescription>
             </div>
             {alertaQuebraCritica ? (
-              <Badge variant="destructive" className="gap-1 px-2.5 py-1">
+              <Badge variant="destructive" className="gap-1">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                Quebra &gt; 5% Detectada
+                Quebra &gt; 5%
               </Badge>
             ) : (
-              <Badge variant="success" className="gap-1 px-2.5 py-1">
+              <Badge variant="success" className="gap-1">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Dentro da Meta
               </Badge>
@@ -362,25 +387,26 @@ export function DashboardAnalyticsGrid({
         </CardHeader>
         <CardContent className="space-y-3">
           {alertaQuebraCritica && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-100/70 p-3 text-xs text-rose-900">
-              <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F8] p-3 text-xs text-[#63636B]">
+              <AlertTriangle className="h-4 w-4 text-[#B91C1C] shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">
-                  Alerta de Quebra Acima de 5% no Período!
+                <p className="font-semibold text-[#18181B]">
+                  Quebra acima de 5% no período
                 </p>
-                <p className="mt-0.5 text-rose-800">
-                  Desvio médio atual:{" "}
-                  <strong>{formatNumber(desvioMedioPercent, 2)}%</strong> ·{" "}
-                  <strong>{opsComQuebraCritica}</strong> ordem(ns) com perda
-                  superior a 5%. Revise porcionamento e calibração de balança na
-                  Cozinha.
+                <p className="mt-0.5 tabular-nums">
+                  Desvio médio:{" "}
+                  <span className="font-semibold text-[#B91C1C]">
+                    {formatNumber(desvioMedioPercent, 2)}%
+                  </span>{" "}
+                  · {pluralize(opsComQuebraCritica, "ordem", "ordens")} com
+                  perda superior a 5%.
                 </p>
               </div>
             </div>
           )}
 
           {productionData.length === 0 ? (
-            <div className="flex h-[200px] items-center justify-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-400">
+            <div className="flex h-[200px] items-center justify-center rounded-lg border border-dashed border-[#E4E4E7] text-xs text-[#63636B]">
               Nenhuma Ordem de Produção concluída neste período.
             </div>
           ) : (
@@ -392,29 +418,32 @@ export function DashboardAnalyticsGrid({
                 >
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke="#e2e8f0"
+                    stroke="#E4E4E7"
                     vertical={false}
                   />
                   <XAxis
                     dataKey="codigo"
-                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tick={{ fontSize: 11, fill: "#63636B" }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tick={{ fontSize: 11, fill: "#63636B" }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
                     formatter={(value: unknown, name: unknown) => [
                       `${formatNumber(Number(value ?? 0), 1)} un`,
-                      name === "teorico" ? "Rendimento Teórico" : "Produzido Real",
+                      name === "teorico"
+                        ? "Rendimento Teórico"
+                        : "Produzido Real",
                     ]}
                     contentStyle={{
-                      borderRadius: "10px",
-                      border: "1px solid #e2e8f0",
+                      borderRadius: "8px",
+                      border: "1px solid #E4E4E7",
                       fontSize: "12px",
+                      boxShadow: "none",
                     }}
                   />
                   <Legend
@@ -425,24 +454,20 @@ export function DashboardAnalyticsGrid({
                   />
                   <Bar
                     dataKey="teorico"
-                    fill="#94a3b8"
+                    fill="#A1A1AA"
                     radius={[4, 4, 0, 0]}
-                    maxBarSize={28}
+                    maxBarSize={26}
                   />
-                  <Bar
-                    dataKey="real"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={28}
-                  >
+                  <Bar dataKey="real" radius={[4, 4, 0, 0]} maxBarSize={26}>
                     {productionData.map((entry) => (
                       <Cell
                         key={entry.codigo}
                         fill={
                           entry.desvioPercent < -5
-                            ? "#e11d48"
+                            ? "#B91C1C"
                             : entry.desvioPercent < 0
-                              ? "#f59e0b"
-                              : "#10b981"
+                              ? "#B45309"
+                              : "#15803D"
                         }
                       />
                     ))}

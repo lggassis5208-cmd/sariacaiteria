@@ -81,7 +81,7 @@ export default async function CaixaPage({
         where: { dataReferencia: diaIso },
         include: {
           movimentos: { orderBy: { criadoEm: "desc" } },
-          despesas: true,
+          despesas: { where: { status: "ATIVA" } },
         },
       }),
       prisma.venda.findMany({
@@ -118,7 +118,10 @@ export default async function CaixaPage({
         orderBy: { dataReferencia: "desc" },
       }),
       prisma.despesa.findMany({
-        where: { dataDespesa: { gte: week.start, lte: week.end } },
+        where: {
+          status: "ATIVA",
+          dataDespesa: { gte: week.start, lte: week.end },
+        },
         include: { caixaSessao: { select: { status: true } } },
         orderBy: { dataDespesa: "desc" },
       }),
@@ -146,7 +149,9 @@ export default async function CaixaPage({
   const despesasGavetaDia = caixaDia
     ? addMoney(
         0,
-        ...caixaDia.despesas.filter((d) => d.saiuDoCaixa).map((d) => d.valor)
+        ...caixaDia.despesas
+          .filter((d) => d.saiuDoCaixa && d.statusPagamento !== "PENDENTE")
+          .map((d) => d.valor)
       )
     : 0;
 
@@ -162,7 +167,9 @@ export default async function CaixaPage({
 
   const totalDespesasSemana = addMoney(
     0,
-    ...despesasSemana.map((d) => d.valor)
+    ...despesasSemana
+      .filter((d) => d.statusPagamento !== "PENDENTE")
+      .map((d) => d.valor)
   );
 
   return (

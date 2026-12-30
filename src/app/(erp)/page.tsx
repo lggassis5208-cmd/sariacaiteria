@@ -4,15 +4,19 @@ import {
   ArrowRight,
   ChefHat,
   Download,
+  Plus,
+  ShoppingBag,
   Store,
 } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { addMoney } from "@/lib/money";
 import {
   buildPeriodBuckets,
   resolvePeriodFromSearchParams,
 } from "@/lib/report-periods";
 import { CANAIS_VENDA } from "@/lib/sales-channels";
 import { buildChannelBreakdown } from "@/lib/channel-breakdown";
+import { calcularCmvPeriodo, calcularCurvaABC } from "@/lib/curva-abc";
 import { formatUnidade } from "@/lib/formatters";
 import {
   Card,
@@ -31,6 +35,7 @@ import {
 } from "@/components/dashboard/dashboard-charts";
 import { ResumoCaixa } from "@/components/dashboard/resumo-caixa";
 import { ChannelCardsGrid } from "@/components/dashboard/channel-cards-grid";
+import { CurvaAbcCard } from "@/components/dashboard/curva-abc-card";
 
 export const dynamic = "force-dynamic";
 
@@ -107,10 +112,44 @@ export default async function DashboardPage({
         orderBy: { dataVenda: "desc" },
       }),
       prisma.compra.findMany({
-        where: { dataCompra: { gte: period.start, lte: period.end } },
+        where: {
+          status: "ATIVA",
+          OR: [
+            {
+              statusPagamento: "PAGO",
+              dataPagamento: { gte: period.start, lte: period.end },
+            },
+            {
+              statusPagamento: "PAGO",
+              dataPagamento: null,
+              dataCompra: { gte: period.start, lte: period.end },
+            },
+            {
+              statusPagamento: "PENDENTE",
+              dataCompra: { gte: period.start, lte: period.end },
+            },
+          ],
+        },
       }),
       prisma.despesa.findMany({
-        where: { dataDespesa: { gte: period.start, lte: period.end } },
+        where: {
+          status: "ATIVA",
+          OR: [
+            {
+              statusPagamento: "PAGO",
+              dataPagamento: { gte: period.start, lte: period.end },
+            },
+            {
+              statusPagamento: "PAGO",
+              dataPagamento: null,
+              dataDespesa: { gte: period.start, lte: period.end },
+            },
+            {
+              statusPagamento: "PENDENTE",
+              dataDespesa: { gte: period.start, lte: period.end },
+            },
+          ],
+        },
       }),
       prisma.ordemProducao.findMany({
         where: {
@@ -134,9 +173,49 @@ export default async function DashboardPage({
   const alertasCozinha = insumos.filter((i) => i.estoqueAtual <= i.estoqueMinimo);
   const alertasLoja = produtos.filter((p) => p.estoqueAtual <= p.estoqueMinimo);
 
+  const comprasPagasPeriodo = comprasPeriodo.filter(
+    (c) => c.statusPagamento !== "PENDENTE"
+  );
+  const comprasPendentesPeriodo = comprasPeriodo.filter(
+    (c) => c.statusPagamento === "PENDENTE"
+  );
+  const despesasPagasPeriodo = despesasPeriodo.filter(
+    (d) => d.statusPagamento !== "PENDENTE"
+  );
+  const despesasPendentesPeriodo = despesasPeriodo.filter(
+    (d) => d.statusPagamento === "PENDENTE"
+  );
+
   // Cards separados por canal de venda com detalhamento de itens vendidos e insumos usados
   const cardsPorCanal = CANAIS_VENDA.map((c) =>
     buildChannelBreakdown(vendasPeriodo, c.value)
+  );
+
+  const entradasLiquido = addMoney(0, ...cardsPorCanal.map((c) => c.liquido));
+  const entradasBruto = addMoney(0, ...cardsPorCanal.map((c) => c.bruto));
+  const entradasTaxas = addMoney(0, ...cardsPorCanal.map((c) => c.taxas));
+  const totalPedidos = vendasPeriodo.length;
+  const ticketMedio =
+    totalPedidos > 0
+      ? Number((entradasBruto / totalPedidos).toFixed(2))
+      : 0;
+  const cmvPeriodo = calcularCmvPeriodo(vendasPeriodo);
+  const curvaAbcPorCanal: Record<string, ReturnType<typeof calcularCurvaABC>> = {
+    TODOS: calcularCurvaABC(vendasPeriodo, "TODOS"),
+    BALCAO: calcularCurvaABC(vendasPeriodo, "BALCAO"),
+    IFOOD: calcularCurvaABC(vendasPeriodo, "IFOOD"),
+    LOJA_99_1: calcularCurvaABC(vendasPeriodo, "LOJA_99_1"),
+    LOJA_99_2: calcularCurvaABC(vendasPeriodo, "LOJA_99_2"),
+  };
+  const saidasPagas = addMoney(
+    0,
+    ...comprasPagasPeriodo.map((c) => c.valorTotal),
+    ...despesasPagasPeriodo.map((d) => d.valor)
+  );
+  const aPagarPeriodo = addMoney(
+    0,
+    ...comprasPendentesPeriodo.map((c) => c.valorTotal),
+    ...despesasPendentesPeriodo.map((d) => d.valor)
   );
 
   // 1. Gráfico de Barras Empilhadas: Vendas por Canal (4 canais)
@@ -145,11 +224,9 @@ export default async function DashboardPage({
       (v) => v.dataVenda >= b.start && v.dataVenda <= b.end
     );
     const sumCanal = (canal: string) =>
-      Number(
-        inBucket
-          .filter((v) => v.canal === canal)
-          .reduce((s, v) => s + v.valorTotal, 0)
-          .toFixed(2)
+      addMoney(
+        0,
+        ...inBucket.filter((v) => v.canal === canal).map((v) => v.valorTotal)
       );
 
     return {
@@ -161,18 +238,27 @@ export default async function DashboardPage({
     };
   });
 
-  // 2. Gráfico de Linha Dupla: Compras vs. Vendas
+  // 2. Gráfico de Barras Comparativas: Compras (Custo Pago) vs. Vendas (Valor Líquido)
   const comprasVsVendasData: ComprasVsVendasPoint[] = buckets.map((b) => {
-    const vendasSum = vendasPeriodo
-      .filter((v) => v.dataVenda >= b.start && v.dataVenda <= b.end)
-      .reduce((s, v) => s + v.valorTotal, 0);
-    const comprasSum = comprasPeriodo
-      .filter((c) => c.dataCompra >= b.start && c.dataCompra <= b.end)
-      .reduce((s, c) => s + c.valorTotal, 0);
+    const vendasLiquidoSum = addMoney(
+      0,
+      ...vendasPeriodo
+        .filter((v) => v.dataVenda >= b.start && v.dataVenda <= b.end)
+        .map((v) => v.valorLiquido)
+    );
+    const comprasSum = addMoney(
+      0,
+      ...comprasPagasPeriodo
+        .filter((c) => {
+          const dt = c.dataPagamento ?? c.dataCompra;
+          return dt >= b.start && dt <= b.end;
+        })
+        .map((c) => c.valorTotal)
+    );
     return {
       bucket: b.label,
-      vendas: Number(vendasSum.toFixed(2)),
-      compras: Number(comprasSum.toFixed(2)),
+      vendas: vendasLiquidoSum,
+      compras: comprasSum,
     };
   });
 
@@ -202,7 +288,7 @@ export default async function DashboardPage({
 
   return (
     <div className="space-y-6">
-      {/* Filtro de Período + Botão Exportar CSV */}
+      {/* Cabeçalho do Dashboard: Filtro de Período + Ações Rápidas à direita */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex-1 min-w-[280px]">
           <Suspense fallback={<div className="h-14 animate-pulse rounded-xl bg-white" />}>
@@ -213,24 +299,44 @@ export default async function DashboardPage({
             />
           </Suspense>
         </div>
-        <a
-          href={`/api/relatorios/fechamento-csv?periodo=${period.type}&ref=${period.isoRef}&tipo=COMPLETO`}
-          download
-          className="inline-flex h-11 items-center gap-2 rounded-xl bg-purple-900 px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-purple-950"
-        >
-          <Download className="h-4 w-4" />
-          Exportar CSV
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/vendas"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#5B21B6] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#4C1D95]"
+          >
+            <Plus className="h-4 w-4" />
+            Nova venda
+          </Link>
+          <Link
+            href="/compras"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-4 text-sm font-medium text-[#18181B] transition-colors hover:bg-[#F7F7F8]"
+          >
+            <ShoppingBag className="h-4 w-4 text-[#63636B]" />
+            Registrar compra
+          </Link>
+          <a
+            href={`/api/relatorios/fechamento-csv?periodo=${period.type}&ref=${period.isoRef}&tipo=COMPLETO`}
+            download
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3.5 text-sm font-medium text-[#63636B] transition-colors hover:bg-[#F7F7F8] hover:text-[#18181B]"
+            title="Baixar planilha completa (Excel/CSV)"
+          >
+            <Download className="h-4 w-4" />
+            Planilha
+          </a>
+        </div>
       </div>
 
-      {/* Resumo de Caixa do Período (Saídas = Compras + Despesas; sem sangrias) */}
+      {/* Resumo de Caixa do Período (Saídas = Compras Pagas + Despesas Pagas; sem sangrias) */}
       <ResumoCaixa
         periodo={period.label}
-        entradas={cardsPorCanal.reduce((s, c) => s + c.liquido, 0)}
-        saidas={
-          comprasPeriodo.reduce((s, c) => s + c.valorTotal, 0) +
-          despesasPeriodo.reduce((s, d) => s + d.valor, 0)
-        }
+        entradas={entradasLiquido}
+        bruto={entradasBruto}
+        taxas={entradasTaxas}
+        saidas={saidasPagas}
+        aPagar={aPagarPeriodo}
+        cmv={cmvPeriodo}
+        totalPedidos={totalPedidos}
+        ticketMedio={ticketMedio}
         faltaCozinha={alertasCozinha.map((i) => i.nome)}
         faltaLoja={alertasLoja.map((p) => p.nome)}
       />
@@ -252,13 +358,16 @@ export default async function DashboardPage({
         opsComQuebraCritica={opsComQuebraCritica}
       />
 
+      {/* Curva ABC de Produtos & Margem por Canal (Saipos) */}
+      <CurvaAbcCard periodLabel={period.label} porCanal={curvaAbcPorCanal} />
+
       {/* Resumo Estoque Cozinha e Loja */}
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid gap-5 md:grid-cols-2">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <div>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <ChefHat className="h-4 w-4 text-purple-700" />
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                <ChefHat className="h-4 w-4 text-[#63636B]" />
                 Matéria-Prima (Cozinha)
               </CardTitle>
               <CardDescription>Itens abaixo do estoque mínimo</CardDescription>
@@ -269,24 +378,24 @@ export default async function DashboardPage({
           </CardHeader>
           <CardContent>
             {alertasCozinha.length > 0 ? (
-              <ul className="space-y-1.5 text-xs text-amber-800">
+              <ul className="space-y-1.5 text-xs text-[#18181B] tabular-nums">
                 {alertasCozinha.slice(0, 4).map((i) => (
                   <li key={i.id} className="flex justify-between">
                     <span className="truncate pr-2">{i.nome}</span>
-                    <span className="font-semibold shrink-0">
+                    <span className="font-semibold text-[#B45309] shrink-0">
                       {formatUnidade(i.estoqueAtual, i.unidadeMedida)}
                     </span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#63636B]">
                 Todas as matérias-primas em dia.
               </p>
             )}
             <Link
               href="/compras"
-              className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-purple-800 hover:underline"
+              className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#5B21B6] hover:underline"
             >
               Ir para Compras <ArrowRight className="h-3 w-3" />
             </Link>
@@ -296,8 +405,8 @@ export default async function DashboardPage({
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <div>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <Store className="h-4 w-4 text-purple-700" />
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                <Store className="h-4 w-4 text-[#63636B]" />
                 Produtos Prontos (Loja)
               </CardTitle>
               <CardDescription>Itens abaixo do mínimo na loja</CardDescription>
@@ -308,24 +417,24 @@ export default async function DashboardPage({
           </CardHeader>
           <CardContent>
             {alertasLoja.length > 0 ? (
-              <ul className="space-y-1.5 text-xs text-amber-800">
+              <ul className="space-y-1.5 text-xs text-[#18181B] tabular-nums">
                 {alertasLoja.slice(0, 4).map((p) => (
                   <li key={p.id} className="flex justify-between">
                     <span className="truncate pr-2">{p.nome}</span>
-                    <span className="font-semibold shrink-0">
+                    <span className="font-semibold text-[#B45309] shrink-0">
                       {p.estoqueAtual} un
                     </span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#63636B]">
                 Todos os produtos da Loja em dia.
               </p>
             )}
             <Link
               href="/estoque?aba=loja"
-              className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-purple-800 hover:underline"
+              className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#5B21B6] hover:underline"
             >
               Abrir Estoque Loja <ArrowRight className="h-3 w-3" />
             </Link>

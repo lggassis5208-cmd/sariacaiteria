@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Factory,
+  FileBarChart2,
   LayoutDashboard,
   Menu,
   Package,
@@ -11,7 +12,6 @@ import {
   ShoppingCart,
   Wallet,
   X,
-  AlertTriangle,
   Cherry,
 } from "lucide-react";
 import { useState } from "react";
@@ -19,11 +19,12 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/vendas", label: "Vendas", icon: ShoppingCart },
+  { href: "/vendas", label: "Vendas / PDV", icon: ShoppingCart },
   { href: "/caixa", label: "Caixa", icon: Wallet },
   { href: "/compras", label: "Compras", icon: ShoppingBag },
   { href: "/estoque", label: "Estoque", icon: Package },
   { href: "/producao", label: "Produção", icon: Factory },
+  { href: "/relatorios", label: "Relatórios", icon: FileBarChart2 },
 ];
 
 interface AppSidebarProps {
@@ -35,37 +36,33 @@ export function AppSidebar({ alertasCozinha, alertasLoja }: AppSidebarProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const totalEstoqueAlertas = alertasCozinha + alertasLoja;
+
   const navContent = (
-    <div className="flex h-full flex-col bg-white border-r border-slate-200/90">
+    <div className="flex h-full flex-col bg-[#24123D] text-white">
       {/* Brand */}
-      <div className="flex h-16 items-center gap-3 px-5 border-b border-slate-100">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-900 text-white shadow-xs">
-          <Cherry className="h-5 w-5" />
-        </div>
+      <div className="flex h-16 items-center gap-3 px-5 border-b border-white/10">
+        <Cherry className="h-5 w-5 text-white/90 shrink-0" />
         <div className="min-w-0">
-          <p className="truncate text-base font-bold tracking-tight text-slate-900">
+          <p className="truncate text-sm font-semibold tracking-tight text-white">
             Sari Açaí
           </p>
-          <p className="truncate text-[11px] font-medium text-purple-700">
-            Gestão da Loja
+          <p className="truncate text-[11px] font-normal text-white/60">
+            Gestão & PDV
           </p>
         </div>
       </div>
 
-      {/* Navigation — Exatamente 5 Abas Principais */}
-      <nav className="flex-1 space-y-1.5 p-3 overflow-y-auto">
+      {/* Navegação: item ativo com fundo levemente mais claro e barra lateral 3px */}
+      <nav className="flex-1 space-y-1 px-3 py-4 overflow-y-auto">
         {NAV_ITEMS.map((item) => {
           const isActive =
             item.href === "/"
               ? pathname === "/"
               : pathname.startsWith(item.href);
           const Icon = item.icon;
-          const badgeCount =
-            item.href === "/compras"
-              ? alertasCozinha
-              : item.href === "/estoque"
-                ? alertasCozinha + alertasLoja
-                : 0;
+          // Mantém contador apenas em Estoque (removido de Compras)
+          const badgeCount = item.href === "/estoque" ? totalEstoqueAlertas : 0;
 
           return (
             <Link
@@ -73,29 +70,24 @@ export function AppSidebar({ alertasCozinha, alertasLoja }: AppSidebarProps) {
               href={item.href}
               onClick={() => setMobileOpen(false)}
               className={cn(
-                "flex items-center justify-between rounded-xl px-3.5 py-3 text-sm font-semibold transition-all",
+                "relative flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                 isActive
-                  ? "bg-purple-900 text-white shadow-xs"
-                  : "text-slate-600 hover:bg-purple-50 hover:text-purple-900"
+                  ? "bg-white/10 text-white font-semibold border-l-[3px] border-l-[#A78BFA] rounded-l-none pl-[9px]"
+                  : "text-white/75 hover:bg-white/[0.06] hover:text-white"
               )}
             >
-              <span className="flex items-center gap-3">
+              <span className="flex items-center gap-2.5">
                 <Icon
                   className={cn(
-                    "h-5 w-5 shrink-0",
-                    isActive ? "text-purple-200" : "text-slate-400"
+                    "h-4 w-4 shrink-0",
+                    isActive ? "text-white" : "text-white/60"
                   )}
                 />
                 {item.label}
               </span>
               {badgeCount > 0 && (
                 <span
-                  className={cn(
-                    "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold",
-                    isActive
-                      ? "bg-amber-400 text-purple-950"
-                      : "bg-amber-100 text-amber-800"
-                  )}
+                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-white/15 px-1.5 text-[11px] font-medium text-white tabular-nums"
                   title="Itens abaixo do mínimo"
                 >
                   {badgeCount}
@@ -106,30 +98,14 @@ export function AppSidebar({ alertasCozinha, alertasLoja }: AppSidebarProps) {
         })}
       </nav>
 
-      {/* Footer status */}
-      <div className="p-3 border-t border-slate-100">
-        {alertasCozinha + alertasLoja > 0 ? (
-          <Link
-            href="/compras"
-            className="block rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 transition-colors hover:bg-amber-100/70"
-          >
-            <div className="flex items-center gap-1.5 font-semibold">
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
-              Atenção no Estoque
-            </div>
-            <p className="mt-1 text-[11px] text-amber-800/90">
-              {alertasCozinha} item(ns) na Cozinha e {alertasLoja} na Loja
-              precisando de reposição.
-            </p>
-          </Link>
-        ) : (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
-            <p className="font-semibold">Estoques em dia</p>
-            <p className="mt-0.5 text-[11px] text-emerald-700/90">
-              Cozinha e Loja acima do mínimo.
-            </p>
-          </div>
-        )}
+      {/* Rodapé limpo sem corte de texto */}
+      <div className="border-t border-white/10 px-4 py-3.5 shrink-0">
+        <p className="text-xs font-medium text-white/90 leading-snug">
+          Sari Açaí
+        </p>
+        <p className="mt-0.5 text-[11px] text-white/60 leading-snug">
+          Ciclo operacional Qui–Qua
+        </p>
       </div>
     </div>
   );
@@ -139,7 +115,7 @@ export function AppSidebar({ alertasCozinha, alertasLoja }: AppSidebarProps) {
       <button
         type="button"
         onClick={() => setMobileOpen(true)}
-        className="fixed left-4 top-3.5 z-40 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 shadow-xs lg:hidden"
+        className="fixed left-4 top-3.5 z-40 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E4E4E7] bg-white text-[#18181B] lg:hidden"
         aria-label="Abrir menu"
       >
         <Menu className="h-5 w-5" />
@@ -148,14 +124,14 @@ export function AppSidebar({ alertasCozinha, alertasLoja }: AppSidebarProps) {
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/40"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="relative z-10 w-64 max-w-[80vw]">
+          <div className="relative z-10 w-60 max-w-[80vw]">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="absolute right-3 top-4 rounded-md p-1 text-slate-500 hover:bg-slate-100"
+              className="absolute right-3 top-4 rounded-lg p-1 text-white/70 hover:bg-white/10"
               aria-label="Fechar menu"
             >
               <X className="h-4 w-4" />
@@ -165,7 +141,7 @@ export function AppSidebar({ alertasCozinha, alertasLoja }: AppSidebarProps) {
         </div>
       )}
 
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64">
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-60">
         {navContent}
       </aside>
     </>

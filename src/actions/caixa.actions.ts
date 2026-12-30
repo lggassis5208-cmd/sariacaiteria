@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
   abrirCaixaService,
+  darBaixaDespesaService,
   excluirDespesaService,
   fecharCaixaService,
   registrarDespesaService,
@@ -57,6 +58,7 @@ export async function registrarMovimentoCaixaAction(
   try {
     await registrarMovimentoCaixaService(prisma, parsed.data);
     revalidatePath("/caixa");
+    revalidatePath("/compras");
     return { ok: true };
   } catch (err: unknown) {
     return {
@@ -79,6 +81,8 @@ const despesaSchema = z.object({
   valor: z.coerce.number().positive("Valor deve ser maior que zero"),
   formaPagamento: z.enum(["DINHEIRO", "PIX", "CREDITO", "DEBITO", "BOLETO"]),
   saiuDoCaixa: z.boolean().default(false),
+  statusPagamento: z.enum(["PAGO", "PENDENTE"]).default("PAGO"),
+  dataVencimentoIso: z.string().optional(),
   dataDespesaIso: z.string().optional(),
   observacoes: z.string().optional(),
 });
@@ -94,6 +98,7 @@ export async function registrarDespesaAction(
   try {
     await registrarDespesaService(prisma, parsed.data);
     revalidatePath("/caixa");
+    revalidatePath("/compras");
     revalidatePath("/");
     return { ok: true };
   } catch (err: unknown) {
@@ -104,10 +109,29 @@ export async function registrarDespesaAction(
   }
 }
 
+export async function darBaixaDespesaAction(
+  despesaId: string,
+  saiuDoCaixa = false
+) {
+  try {
+    await darBaixaDespesaService(prisma, despesaId, saiuDoCaixa);
+    revalidatePath("/caixa");
+    revalidatePath("/compras");
+    revalidatePath("/");
+    return { ok: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Erro ao dar baixa na despesa",
+    };
+  }
+}
+
 export async function excluirDespesaAction(despesaId: string) {
   try {
     await excluirDespesaService(prisma, despesaId);
     revalidatePath("/caixa");
+    revalidatePath("/compras");
     revalidatePath("/");
     return { ok: true };
   } catch (err: unknown) {

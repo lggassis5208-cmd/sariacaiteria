@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { registrarMovimentoKardex } from "@/lib/kardex";
 
 const criarProdutoSchema = z.object({
   nome: z.string().min(2, "Nome do produto obrigatório"),
@@ -39,11 +40,29 @@ export async function criarProdutoAction(input: z.input<typeof criarProdutoSchem
   }
 
   try {
-    await prisma.produto.create({
-      data: {
-        ...parsed.data,
-        volumeMl: parsed.data.volumeMl ?? null,
-      },
+    await prisma.$transaction(async (tx) => {
+      const produto = await tx.produto.create({
+        data: {
+          ...parsed.data,
+          volumeMl: parsed.data.volumeMl ?? null,
+        },
+      });
+      if (produto.estoqueAtual > 0) {
+        await registrarMovimentoKardex(tx, {
+          estagio: "LOJA",
+          tipo: "ENTRADA_INICIAL",
+          setorOrigem: "CADASTRO_INICIAL",
+          setorDestino: "LOJA",
+          produtoId: produto.id,
+          quantidade: produto.estoqueAtual,
+          unidade: "UN",
+          saldoAntes: 0,
+          saldoDepois: produto.estoqueAtual,
+          responsavel: "Gestor",
+          motivo: "Saldo inicial no cadastro do produto",
+          referencia: produto.id,
+        });
+      }
     });
     revalidatePath("/estoque");
     revalidatePath("/producao");
@@ -185,14 +204,19 @@ export async function ajustarEstoqueProdutoAction(
         data: { estoqueAtual: novoEstoque },
       });
 
-      await tx.movimentacaoEstoque.create({
-        data: {
-          estagio: "LOJA",
-          tipo: "AJUSTE",
-          produtoId,
-          quantidade: diferenca,
-          referencia: `AJUSTE: ${motivo}`,
-        },
+      await registrarMovimentoKardex(tx, {
+        estagio: "LOJA",
+        tipo: "AJUSTE",
+        setorOrigem: diferenca >= 0 ? "AJUSTE" : "LOJA",
+        setorDestino: diferenca >= 0 ? "LOJA" : "AJUSTE",
+        produtoId,
+        quantidade: diferenca,
+        unidade: "UN",
+        saldoAntes: produto.estoqueAtual,
+        saldoDepois: novoEstoque,
+        responsavel: "Gestor",
+        motivo,
+        referencia: `AJUSTE: ${motivo}`,
       });
     });
 

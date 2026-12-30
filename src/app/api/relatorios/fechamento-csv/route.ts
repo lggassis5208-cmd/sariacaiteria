@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
     semana: sp.get("semana") ?? undefined,
   });
 
-  const [vendas, compras, ordens, insumos, produtos] = await Promise.all([
+  const [vendas, compras, despesas, ordens, insumos, produtos] = await Promise.all([
     prisma.venda.findMany({
       where: {
         dataVenda: { gte: period.start, lte: period.end },
@@ -44,9 +44,46 @@ export async function GET(request: NextRequest) {
       orderBy: { dataVenda: "asc" },
     }),
     prisma.compra.findMany({
-      where: { dataCompra: { gte: period.start, lte: period.end } },
-      include: { insumo: { select: { nome: true, unidadeMedida: true } } },
+      where: {
+        status: "ATIVA",
+        OR: [
+          {
+            statusPagamento: "PAGO",
+            dataPagamento: { gte: period.start, lte: period.end },
+          },
+          {
+            statusPagamento: "PAGO",
+            dataPagamento: null,
+            dataCompra: { gte: period.start, lte: period.end },
+          },
+          {
+            statusPagamento: "PENDENTE",
+            dataCompra: { gte: period.start, lte: period.end },
+          },
+        ],
+      },
+      include: {
+        insumo: { select: { nome: true, unidadeMedida: true } },
+        produto: { select: { nome: true } },
+      },
       orderBy: { dataCompra: "asc" },
+    }),
+    prisma.despesa.findMany({
+      where: {
+        status: "ATIVA",
+        OR: [
+          {
+            statusPagamento: "PAGO",
+            dataPagamento: { gte: period.start, lte: period.end },
+          },
+          {
+            statusPagamento: "PAGO",
+            dataPagamento: null,
+            dataDespesa: { gte: period.start, lte: period.end },
+          },
+        ],
+      },
+      orderBy: { dataDespesa: "asc" },
     }),
     prisma.ordemProducao.findMany({
       where: {
@@ -82,7 +119,12 @@ export async function GET(request: NextRequest) {
     0
   );
   const lucroLiquidoEst = valorLiquidoTotal - cmv;
-  const totalCompras = compras.reduce((s, c) => s + c.valorTotal, 0);
+  const totalComprasPagas = compras
+    .filter((c) => c.statusPagamento !== "PENDENTE")
+    .reduce((s, c) => s + c.valorTotal, 0);
+  const totalDespesasPagas = despesas.reduce((s, d) => s + d.valor, 0);
+  const totalSaidasPagas = totalComprasPagas + totalDespesasPagas;
+  const saldoCaixaPeriodo = valorLiquidoTotal - totalSaidasPagas;
   const desvioMedio =
     ordens.length > 0
       ? ordens.reduce((s, o) => s + o.desvioRendimentoPercent, 0) / ordens.length
@@ -103,7 +145,10 @@ export async function GET(request: NextRequest) {
     lines.push(`Faturamento Liquido (R$);${numBR(valorLiquidoTotal)}`);
     lines.push(`CMV Estimado (R$);${numBR(cmv)}`);
     lines.push(`Lucro Bruto Liquido de Taxas (R$);${numBR(lucroLiquidoEst)}`);
-    lines.push(`Total Compras Cozinha (R$);${numBR(totalCompras)}`);
+    lines.push(`Compras Pagas no Periodo (R$);${numBR(totalComprasPagas)}`);
+    lines.push(`Despesas Pagas no Periodo (R$);${numBR(totalDespesasPagas)}`);
+    lines.push(`Total Saidas Pagas (R$);${numBR(totalSaidasPagas)}`);
+    lines.push(`Saldo de Caixa do Periodo (R$);${numBR(saldoCaixaPeriodo)}`);
     lines.push(`Ordens de Producao Concluidas;${ordens.length}`);
     lines.push(`Desvio Medio de Rendimento (%);${numBR(desvioMedio)}%`);
     lines.push("");
@@ -145,11 +190,11 @@ export async function GET(request: NextRequest) {
       lines.push(
         [
           csvCell(formatDateTimeBR(c.dataCompra)),
-          csvCell(c.insumo.nome),
+          csvCell(c.insumo?.nome ?? c.produto?.nome ?? "Item"),
           csvCell(c.fornecedor),
           csvCell(c.notaFiscal ?? ""),
           numBR(c.quantidadeComprada, 1),
-          csvCell(c.insumo.unidadeMedida),
+          csvCell(c.insumo?.unidadeMedida ?? "UN"),
           numBR(c.custoUnitario, 4),
           numBR(c.valorTotal),
         ].join(";")

@@ -8,6 +8,11 @@ import {
   ComplementosClient,
   type ComplementoRow,
 } from "@/components/estoque/complementos-client";
+import {
+  PerdaConsumoPanel,
+  type PerdaHistoricoRow,
+} from "@/components/estoque/perda-consumo-panel";
+import { TransferenciaPanel } from "@/components/estoque/transferencia-panel";
 
 interface InsumoFull {
   id: string;
@@ -62,6 +67,7 @@ export function EstoqueUnificadoClient({
   compras,
   produtos,
   complementos,
+  perdasSemana,
   weekLabel,
 }: {
   initialTab: "cozinha" | "loja" | "complementos";
@@ -69,6 +75,7 @@ export function EstoqueUnificadoClient({
   compras: CompraRow[];
   produtos: ProdutoComFicha[];
   complementos: ComplementoRow[];
+  perdasSemana: PerdaHistoricoRow[];
   weekLabel: string;
 }) {
   const [aba, setAba] = useState<"cozinha" | "loja" | "complementos">(
@@ -84,40 +91,53 @@ export function EstoqueUnificadoClient({
 
   return (
     <div className="space-y-6">
-      {/* 3 Abas Internas Claras */}
+      {/* Ações rápidas: Transferência Direta Cozinha -> Loja + Perdas/Consumo */}
+      <div className="grid gap-3 lg:grid-cols-2">
+        <TransferenciaPanel insumos={insumos} produtos={produtos} />
+        <PerdaConsumoPanel
+          insumos={insumos}
+          produtos={produtos}
+          perdasSemana={perdasSemana}
+          weekLabel={weekLabel}
+        />
+      </div>
+
+      {/* 3 Abas Internas Claras (sóbrio) */}
       <div className="grid gap-3 md:grid-cols-3">
         <button
           type="button"
           onClick={() => setAba("cozinha")}
-          className={`flex items-center justify-between rounded-xl border-2 p-4 text-left transition-all cursor-pointer ${
+          className={`flex items-center justify-between rounded-lg border p-3.5 text-left transition-colors cursor-pointer ${
             aba === "cozinha"
-              ? "border-purple-900 bg-purple-900 text-white shadow-sm"
-              : "border-slate-200 bg-white text-slate-700 hover:border-purple-300"
+              ? "border-[#5B21B6] bg-[#5B21B6] text-white"
+              : "border-[#E4E4E7] bg-white text-[#18181B] hover:bg-[#F7F7F8]"
           }`}
         >
-          <div className="flex items-center gap-3">
-            <div
-              className={`flex h-10 w-10 items-center justify-center rounded-lg ${
-                aba === "cozinha"
-                  ? "bg-purple-800 text-purple-100"
-                  : "bg-purple-50 text-purple-800"
+          <div className="flex items-center gap-2.5">
+            <ChefHat
+              className={`h-4 w-4 shrink-0 ${
+                aba === "cozinha" ? "text-white" : "text-[#63636B]"
               }`}
-            >
-              <ChefHat className="h-5 w-5" />
-            </div>
+            />
             <div>
-              <p className="font-bold text-sm">Matéria-Prima (Cozinha)</p>
+              <p className="font-semibold text-sm">Ingredientes (Cozinha)</p>
               <p
                 className={`text-xs ${
-                  aba === "cozinha" ? "text-purple-200" : "text-slate-500"
+                  aba === "cozinha" ? "text-white/80" : "text-[#63636B]"
                 }`}
               >
-                {insumos.length} insumos brutos
+                {insumos.length} ingredientes cadastrados
               </p>
             </div>
           </div>
           {alertasCozinha > 0 && (
-            <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-xs font-bold text-purple-950">
+            <span
+              className={`rounded-md px-2 py-0.5 text-xs font-medium tabular-nums ${
+                aba === "cozinha"
+                  ? "bg-white/15 text-white"
+                  : "border border-[#E4E4E7] bg-[#F7F7F8] text-[#B45309]"
+              }`}
+            >
               {alertasCozinha} baixo
             </span>
           )}
@@ -126,27 +146,23 @@ export function EstoqueUnificadoClient({
         <button
           type="button"
           onClick={() => setAba("loja")}
-          className={`flex items-center justify-between rounded-xl border-2 p-4 text-left transition-all cursor-pointer ${
+          className={`flex items-center justify-between rounded-lg border p-3.5 text-left transition-colors cursor-pointer ${
             aba === "loja"
-              ? "border-purple-900 bg-purple-900 text-white shadow-sm"
-              : "border-slate-200 bg-white text-slate-700 hover:border-purple-300"
+              ? "border-[#5B21B6] bg-[#5B21B6] text-white"
+              : "border-[#E4E4E7] bg-white text-[#18181B] hover:bg-[#F7F7F8]"
           }`}
         >
-          <div className="flex items-center gap-3">
-            <div
-              className={`flex h-10 w-10 items-center justify-center rounded-lg ${
-                aba === "loja"
-                  ? "bg-purple-800 text-purple-100"
-                  : "bg-purple-50 text-purple-800"
+          <div className="flex items-center gap-2.5">
+            <Store
+              className={`h-4 w-4 shrink-0 ${
+                aba === "loja" ? "text-white" : "text-[#63636B]"
               }`}
-            >
-              <Store className="h-5 w-5" />
-            </div>
+            />
             <div>
-              <p className="font-bold text-sm">Produtos (Loja)</p>
+              <p className="font-semibold text-sm">Prontos para vender (Loja)</p>
               <p
                 className={`text-xs ${
-                  aba === "loja" ? "text-purple-200" : "text-slate-500"
+                  aba === "loja" ? "text-white/80" : "text-[#63636B]"
                 }`}
               >
                 {produtos.length} produtos + receitas
@@ -154,7 +170,13 @@ export function EstoqueUnificadoClient({
             </div>
           </div>
           {alertasLoja > 0 && (
-            <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-xs font-bold text-purple-950">
+            <span
+              className={`rounded-md px-2 py-0.5 text-xs font-medium tabular-nums ${
+                aba === "loja"
+                  ? "bg-white/15 text-white"
+                  : "border border-[#E4E4E7] bg-[#F7F7F8] text-[#B45309]"
+              }`}
+            >
               {alertasLoja} baixo
             </span>
           )}
@@ -163,30 +185,26 @@ export function EstoqueUnificadoClient({
         <button
           type="button"
           onClick={() => setAba("complementos")}
-          className={`flex items-center justify-between rounded-xl border-2 p-4 text-left transition-all cursor-pointer ${
+          className={`flex items-center justify-between rounded-lg border p-3.5 text-left transition-colors cursor-pointer ${
             aba === "complementos"
-              ? "border-purple-900 bg-purple-900 text-white shadow-sm"
-              : "border-slate-200 bg-white text-slate-700 hover:border-purple-300"
+              ? "border-[#5B21B6] bg-[#5B21B6] text-white"
+              : "border-[#E4E4E7] bg-white text-[#18181B] hover:bg-[#F7F7F8]"
           }`}
         >
-          <div className="flex items-center gap-3">
-            <div
-              className={`flex h-10 w-10 items-center justify-center rounded-lg ${
-                aba === "complementos"
-                  ? "bg-purple-800 text-purple-100"
-                  : "bg-purple-50 text-purple-800"
+          <div className="flex items-center gap-2.5">
+            <Sparkles
+              className={`h-4 w-4 shrink-0 ${
+                aba === "complementos" ? "text-white" : "text-[#63636B]"
               }`}
-            >
-              <Sparkles className="h-5 w-5" />
-            </div>
+            />
             <div>
-              <p className="font-bold text-sm">Complementos (PDV)</p>
+              <p className="font-semibold text-sm">Acompanhamentos</p>
               <p
                 className={`text-xs ${
-                  aba === "complementos" ? "text-purple-200" : "text-slate-500"
+                  aba === "complementos" ? "text-white/80" : "text-[#63636B]"
                 }`}
               >
-                {complementos.filter((c) => c.ativo).length} ativo(s)
+                {complementos.filter((c) => c.ativo).length} ativos no PDV
               </p>
             </div>
           </div>

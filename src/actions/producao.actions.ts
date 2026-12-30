@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { calcularDesvioOrdemProducao } from "@/lib/production-math";
 import { roundMoney } from "@/lib/money";
 import { getSaoPauloDateParts } from "@/lib/operational-week";
+import { registrarMovimentoKardex } from "@/lib/kardex";
 
 const registrarOrdemProducaoSchema = z.object({
   produtoId: z.string().min(1, "Selecione o produto produzido"),
@@ -142,6 +143,9 @@ export async function registrarOrdemProducaoAction(
 
       // Baixa atômica Estágio 1 (Estoque Cozinha) garantindo não ficar negativo
       for (const baixa of baixasComCusto) {
+        const insAtual = await tx.insumo.findUniqueOrThrow({
+          where: { id: baixa.insumoId },
+        });
         const resUpdate = await tx.insumo.updateMany({
           where: {
             id: baixa.insumoId,
@@ -152,30 +156,42 @@ export async function registrarOrdemProducaoAction(
         if (resUpdate.count === 0) {
           throw new Error("Estoque insuficiente na Cozinha durante a baixa da produção.");
         }
-        await tx.movimentacaoEstoque.create({
-          data: {
-            estagio: "COZINHA",
-            tipo: "SAIDA_PRODUCAO",
-            insumoId: baixa.insumoId,
-            quantidade: -baixa.quantidadeBaixada,
-            referencia: ordem.codigo,
-          },
+        await registrarMovimentoKardex(tx, {
+          estagio: "COZINHA",
+          tipo: "SAIDA_PRODUCAO",
+          setorOrigem: "COZINHA",
+          setorDestino: "LOJA",
+          insumoId: baixa.insumoId,
+          quantidade: -baixa.quantidadeBaixada,
+          unidade: insAtual.unidadeMedida,
+          saldoAntes: insAtual.estoqueAtual,
+          saldoDepois: Number((insAtual.estoqueAtual - baixa.quantidadeBaixada).toFixed(4)),
+          responsavel: operador,
+          motivo: `Consumo na produção de ${produto.nome}`,
+          referencia: ordem.codigo,
         });
       }
 
       // Entrada Estágio 2 (Estoque Loja)
+      const saldoAntesLoja = produto.estoqueAtual;
+      const saldoDepoisLoja = saldoAntesLoja + quantidadeProduzidaReal;
       await tx.produto.update({
         where: { id: produtoId },
-        data: { estoqueAtual: { increment: quantidadeProduzidaReal } },
+        data: { estoqueAtual: saldoDepoisLoja },
       });
-      await tx.movimentacaoEstoque.create({
-        data: {
-          estagio: "LOJA",
-          tipo: "ENTRADA_PRODUCAO",
-          produtoId,
-          quantidade: quantidadeProduzidaReal,
-          referencia: ordem.codigo,
-        },
+      await registrarMovimentoKardex(tx, {
+        estagio: "LOJA",
+        tipo: "ENTRADA_PRODUCAO",
+        setorOrigem: "COZINHA",
+        setorDestino: "LOJA",
+        produtoId,
+        quantidade: quantidadeProduzidaReal,
+        unidade: "UN",
+        saldoAntes: saldoAntesLoja,
+        saldoDepois: saldoDepoisLoja,
+        responsavel: operador,
+        motivo: `Produção concluída (${ordem.codigo})`,
+        referencia: ordem.codigo,
       });
 
       return { codigo: ordem.codigo, calculo };
@@ -213,6 +229,7 @@ export async function cancelarOrdemProducaoAction(ordemId: string) {
       }
 
       // Estorna entrada na Loja com trava atômica contra saldo negativo
+      const saldoAntesLoja = ordem.produto.estoqueAtual;
       const resEstorno = await tx.produto.updateMany({
         where: {
           id: ordem.produtoId,
@@ -225,30 +242,46 @@ export async function cancelarOrdemProducaoAction(ordemId: string) {
           `Não é possível estornar ${ordem.codigo}: o estoque atual de "${ordem.produto.nome}" é menor que o produzido (${ordem.quantidadeProduzidaReal} un).`
         );
       }
-      await tx.movimentacaoEstoque.create({
-        data: {
-          estagio: "LOJA",
-          tipo: "AJUSTE",
-          produtoId: ordem.produtoId,
-          quantidade: -ordem.quantidadeProduzidaReal,
-          referencia: `ESTORNO ${ordem.codigo}`,
-        },
+      await registrarMovimentoKardex(tx, {
+        estagio: "LOJA",
+        tipo: "ESTORNO",
+        setorOrigem: "LOJA",
+        setorDestino: "COZINHA",
+        produtoId: ordem.produtoId,
+        quantidade: -ordem.quantidadeProduzidaReal,
+        unidade: "UN",
+        saldoAntes: saldoAntesLoja,
+        saldoDepois: saldoAntesLoja - ordem.quantidadeProduzidaReal,
+        responsavel: ordem.operador,
+        motivo: `Estorno da Ordem de Produção ${ordem.codigo}`,
+        referencia: `ESTORNO ${ordem.codigo}`,
       });
 
       // Devolve insumos para a Cozinha
       for (const item of ordem.insumosConsumidos) {
+        const insAtual = await tx.insumo.findUniqueOrThrow({
+          where: { id: item.insumoId },
+        });
+        const saldoDepoisCoz = Number(
+          (insAtual.estoqueAtual + item.quantidadeBaixada).toFixed(4)
+        );
         await tx.insumo.update({
           where: { id: item.insumoId },
-          data: { estoqueAtual: { increment: item.quantidadeBaixada } },
+          data: { estoqueAtual: saldoDepoisCoz },
         });
-        await tx.movimentacaoEstoque.create({
-          data: {
-            estagio: "COZINHA",
-            tipo: "AJUSTE",
-            insumoId: item.insumoId,
-            quantidade: item.quantidadeBaixada,
-            referencia: `ESTORNO ${ordem.codigo}`,
-          },
+        await registrarMovimentoKardex(tx, {
+          estagio: "COZINHA",
+          tipo: "ESTORNO",
+          setorOrigem: "LOJA",
+          setorDestino: "COZINHA",
+          insumoId: item.insumoId,
+          quantidade: item.quantidadeBaixada,
+          unidade: insAtual.unidadeMedida,
+          saldoAntes: insAtual.estoqueAtual,
+          saldoDepois: saldoDepoisCoz,
+          responsavel: ordem.operador,
+          motivo: `Devolução por estorno da OP ${ordem.codigo}`,
+          referencia: `ESTORNO ${ordem.codigo}`,
         });
       }
 

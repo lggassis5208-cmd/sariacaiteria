@@ -10,8 +10,10 @@ import {
   subMoney,
 } from "@/lib/money";
 import { getSaoPauloDateParts } from "@/lib/operational-week";
+import { registrarMovimentoKardex } from "@/lib/kardex";
 
 export interface RegistrarVendaServiceInput {
+  idempotencyKey?: string;
   cliente?: string;
   canal: "BALCAO" | "IFOOD" | "LOJA_99_1" | "LOJA_99_2";
   formaPagamento: "PIX" | "CREDITO" | "DEBITO" | "DINHEIRO";
@@ -36,6 +38,7 @@ export async function registrarVendaService(
   input: RegistrarVendaServiceInput
 ) {
   const {
+    idempotencyKey,
     cliente,
     canal,
     formaPagamento,
@@ -44,6 +47,17 @@ export async function registrarVendaService(
     observacoes,
     itens,
   } = input;
+
+  // Idempotência contra clique duplo / retry de rede
+  if (idempotencyKey) {
+    const existente = await db.venda.findUnique({
+      where: { idempotencyKey },
+      include: { itens: { include: { complementos: true } } },
+    });
+    if (existente) {
+      return existente;
+    }
+  }
 
   return db.$transaction(async (tx) => {
     let subtotal = 0;
@@ -174,6 +188,7 @@ export async function registrarVendaService(
     const venda = await tx.venda.create({
       data: {
         codigo,
+        idempotencyKey: idempotencyKey || null,
         status: "CONCLUIDA",
         cliente: cliente || "Consumidor Balcão",
         canal,
@@ -212,6 +227,9 @@ export async function registrarVendaService(
 
     // Baixa atômica Estágio 2 (Estoque Loja)
     for (const item of itensProcessados) {
+      const prodAtual = await tx.produto.findUniqueOrThrow({
+        where: { id: item.produtoId },
+      });
       const resUpdate = await tx.produto.updateMany({
         where: {
           id: item.produtoId,
@@ -224,19 +242,27 @@ export async function registrarVendaService(
           `Estoque insuficiente na Loja para "${item.produtoNome}" durante a confirmação da venda.`
         );
       }
-      await tx.movimentacaoEstoque.create({
-        data: {
-          estagio: "LOJA",
-          tipo: "SAIDA_VENDA",
-          produtoId: item.produtoId,
-          quantidade: -item.quantidade,
-          referencia: venda.codigo,
-        },
+      await registrarMovimentoKardex(tx, {
+        estagio: "LOJA",
+        tipo: "SAIDA_VENDA",
+        setorOrigem: "LOJA",
+        setorDestino: "CLIENTE",
+        produtoId: item.produtoId,
+        quantidade: -item.quantidade,
+        unidade: "UN",
+        saldoAntes: prodAtual.estoqueAtual,
+        saldoDepois: prodAtual.estoqueAtual - item.quantidade,
+        responsavel: "PDV",
+        motivo: `Venda ${venda.codigo} (${canal})`,
+        referencia: venda.codigo,
       });
     }
 
     // Baixa atômica Estágio 1 (Insumos dos complementos na Cozinha)
     for (const c of itensProcessados.flatMap((i) => i.complementos.create)) {
+      const insAtual = await tx.insumo.findUniqueOrThrow({
+        where: { id: c.insumoId },
+      });
       const res = await tx.insumo.updateMany({
         where: { id: c.insumoId, estoqueAtual: { gte: c.quantidade } },
         data: { estoqueAtual: { decrement: c.quantidade } },
@@ -246,14 +272,19 @@ export async function registrarVendaService(
           `Estoque insuficiente de "${c.insumoNome}" na Cozinha durante a confirmação da venda.`
         );
       }
-      await tx.movimentacaoEstoque.create({
-        data: {
-          estagio: "COZINHA",
-          tipo: "SAIDA_VENDA",
-          insumoId: c.insumoId,
-          quantidade: -c.quantidade,
-          referencia: venda.codigo,
-        },
+      await registrarMovimentoKardex(tx, {
+        estagio: "COZINHA",
+        tipo: "SAIDA_VENDA",
+        setorOrigem: "COZINHA",
+        setorDestino: "CLIENTE",
+        insumoId: c.insumoId,
+        quantidade: -c.quantidade,
+        unidade: insAtual.unidadeMedida,
+        saldoAntes: insAtual.estoqueAtual,
+        saldoDepois: Number((insAtual.estoqueAtual - c.quantidade).toFixed(4)),
+        responsavel: "PDV",
+        motivo: `Complemento na venda ${venda.codigo} (${canal})`,
+        referencia: venda.codigo,
       });
     }
 
@@ -273,34 +304,52 @@ export async function estornarVendaService(db: PrismaClient, vendaId: string) {
     }
 
     for (const item of venda.itens) {
+      const prodAtual = await tx.produto.findUniqueOrThrow({
+        where: { id: item.produtoId },
+      });
+      const saldoDepois = prodAtual.estoqueAtual + item.quantidade;
       await tx.produto.update({
         where: { id: item.produtoId },
-        data: { estoqueAtual: { increment: item.quantidade } },
+        data: { estoqueAtual: saldoDepois },
       });
-      await tx.movimentacaoEstoque.create({
-        data: {
-          estagio: "LOJA",
-          tipo: "AJUSTE",
-          produtoId: item.produtoId,
-          quantidade: item.quantidade,
-          referencia: `ESTORNO ${venda.codigo}`,
-        },
+      await registrarMovimentoKardex(tx, {
+        estagio: "LOJA",
+        tipo: "ESTORNO",
+        setorOrigem: "CLIENTE",
+        setorDestino: "LOJA",
+        produtoId: item.produtoId,
+        quantidade: item.quantidade,
+        unidade: "UN",
+        saldoAntes: prodAtual.estoqueAtual,
+        saldoDepois,
+        responsavel: "Gestor",
+        motivo: `Estorno da venda ${venda.codigo}`,
+        referencia: `ESTORNO ${venda.codigo}`,
       });
     }
 
     for (const c of venda.itens.flatMap((i) => i.complementos)) {
+      const insAtual = await tx.insumo.findUniqueOrThrow({
+        where: { id: c.insumoId },
+      });
+      const saldoDepois = Number((insAtual.estoqueAtual + c.quantidade).toFixed(4));
       await tx.insumo.update({
         where: { id: c.insumoId },
-        data: { estoqueAtual: { increment: c.quantidade } },
+        data: { estoqueAtual: saldoDepois },
       });
-      await tx.movimentacaoEstoque.create({
-        data: {
-          estagio: "COZINHA",
-          tipo: "AJUSTE",
-          insumoId: c.insumoId,
-          quantidade: c.quantidade,
-          referencia: `ESTORNO ${venda.codigo}`,
-        },
+      await registrarMovimentoKardex(tx, {
+        estagio: "COZINHA",
+        tipo: "ESTORNO",
+        setorOrigem: "CLIENTE",
+        setorDestino: "COZINHA",
+        insumoId: c.insumoId,
+        quantidade: c.quantidade,
+        unidade: insAtual.unidadeMedida,
+        saldoAntes: insAtual.estoqueAtual,
+        saldoDepois,
+        responsavel: "Gestor",
+        motivo: `Devolução de complemento por estorno da venda ${venda.codigo}`,
+        referencia: `ESTORNO ${venda.codigo}`,
       });
     }
 

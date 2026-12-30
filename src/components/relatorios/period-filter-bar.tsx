@@ -46,9 +46,9 @@ export function PeriodFilterBar({
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-3 shadow-xs">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E4E4E7] bg-white p-2.5">
       {/* 5 Filtros obrigatórios */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1">
         {REPORT_PERIOD_OPTIONS.map((opt) => {
           const active = opt.value === currentType;
           return (
@@ -56,10 +56,10 @@ export function PeriodFilterBar({
               key={opt.value}
               type="button"
               onClick={() => updateParams(opt.value)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 active
-                  ? "bg-purple-900 text-white shadow-xs"
-                  : "bg-slate-100 text-slate-600 hover:bg-purple-50 hover:text-purple-900"
+                  ? "bg-[#5B21B6] text-white"
+                  : "text-[#63636B] hover:bg-[#F7F7F8] hover:text-[#18181B]"
               }`}
             >
               {opt.label}
@@ -69,20 +69,20 @@ export function PeriodFilterBar({
       </div>
 
       {/* Navegação no período */}
-      <div className="flex items-center gap-1.5 rounded-lg border border-purple-200/70 bg-purple-50/60 px-2 py-1">
+      <div className="flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-[#F7F7F8] px-1.5 py-0.5">
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="h-7 w-7 text-purple-900 hover:bg-purple-100"
+          className="h-7 w-7 text-[#63636B] hover:bg-white hover:text-[#18181B]"
           onClick={() => handleShift(-1)}
           title="Período anterior"
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
 
-        <div className="flex items-center gap-1.5 px-1.5 text-xs font-bold text-purple-950">
-          <Calendar className="h-3.5 w-3.5 text-purple-700" />
+        <div className="flex items-center gap-1.5 px-1.5 text-xs font-medium text-[#18181B] tabular-nums">
+          <Calendar className="h-3.5 w-3.5 text-[#63636B]" />
           <span>{currentLabel}</span>
         </div>
 
@@ -90,7 +90,7 @@ export function PeriodFilterBar({
           type="button"
           variant="ghost"
           size="icon"
-          className="h-7 w-7 text-purple-900 hover:bg-purple-100"
+          className="h-7 w-7 text-[#63636B] hover:bg-white hover:text-[#18181B]"
           onClick={() => handleShift(1)}
           title="Próximo período"
         >

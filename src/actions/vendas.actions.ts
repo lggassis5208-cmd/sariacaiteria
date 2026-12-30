@@ -20,6 +20,7 @@ const CANAIS_ENUM = z.enum(["BALCAO", "IFOOD", "LOJA_99_1", "LOJA_99_2"], {
 });
 
 const registrarVendaSchema = z.object({
+  idempotencyKey: z.string().optional(),
   cliente: z.string().optional(),
   canal: CANAIS_ENUM,
   formaPagamento: z.enum(["PIX", "CREDITO", "DEBITO", "DINHEIRO"]),
@@ -49,6 +50,7 @@ export async function registrarVendaAction(
     const vendaCriada = await registrarVendaService(prisma, parsed.data);
 
     revalidatePath("/vendas");
+    revalidatePath("/caixa");
     revalidatePath("/compras");
     revalidatePath("/estoque");
     revalidatePath("/relatorios");
@@ -108,6 +110,7 @@ export async function registrarFechamentoDeliveryAction(
     });
 
     revalidatePath("/vendas");
+    revalidatePath("/caixa");
     revalidatePath("/relatorios");
     revalidatePath("/");
     return { ok: true, codigo };
@@ -143,9 +146,11 @@ export async function importarCsvDeliveryAction(
   }
 
   try {
+    let importedCount = 0;
+    let skippedCount = 0;
+
     await prisma.$transaction(async (tx) => {
       for (const row of parsed.data) {
-        const codigo = gerarCodigoVendaUnico("IMP");
         const brutoClean = roundMoney(row.valorBruto);
         const taxaEfetiva = row.canal === "BALCAO" ? 0 : row.taxaAppPercent;
         const taxaAppValor = percentOfMoney(brutoClean, taxaEfetiva);
@@ -154,9 +159,22 @@ export async function importarCsvDeliveryAction(
           ? parseIsoDateLocal(row.dataVenda)
           : new Date();
 
+        // Chave determinística para evitar duplicação ao importar o mesmo CSV novamente
+        const csvKey = `CSV:${row.canal}:${row.dataVenda ?? "SEM_DATA"}:${row.descricao.trim().toLowerCase()}:${brutoClean.toFixed(2)}:${taxaEfetiva}`;
+        const jaExiste = await tx.venda.findUnique({
+          where: { idempotencyKey: csvKey },
+          select: { id: true },
+        });
+        if (jaExiste) {
+          skippedCount += 1;
+          continue;
+        }
+
+        const codigo = gerarCodigoVendaUnico("IMP");
         await tx.venda.create({
           data: {
             codigo,
+            idempotencyKey: csvKey,
             status: "CONCLUIDA",
             cliente: row.descricao,
             canal: row.canal,
@@ -171,13 +189,15 @@ export async function importarCsvDeliveryAction(
             observacoes: "Importado via CSV",
           },
         });
+        importedCount += 1;
       }
     });
 
     revalidatePath("/vendas");
+    revalidatePath("/caixa");
     revalidatePath("/relatorios");
     revalidatePath("/");
-    return { ok: true, count: parsed.data.length };
+    return { ok: true, count: importedCount, skipped: skippedCount };
   } catch (err: unknown) {
     return {
       ok: false,
@@ -191,6 +211,7 @@ export async function estornarVendaAction(vendaId: string) {
     await estornarVendaService(prisma, vendaId);
 
     revalidatePath("/vendas");
+    revalidatePath("/caixa");
     revalidatePath("/compras");
     revalidatePath("/estoque");
     revalidatePath("/relatorios");
@@ -203,3 +224,4 @@ export async function estornarVendaAction(vendaId: string) {
     };
   }
 }
+1

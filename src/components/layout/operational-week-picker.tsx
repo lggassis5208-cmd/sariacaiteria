@@ -40,12 +40,12 @@ export function OperationalWeekPicker() {
   }
 
   return (
-    <div className="flex items-center gap-1.5 rounded-xl border border-purple-200/80 bg-purple-50/70 px-2 py-1">
+    <div className="flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-1.5 py-1">
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className="h-7 w-7 text-purple-900 hover:bg-purple-100"
+        className="h-7 w-7 text-[#63636B] hover:bg-[#F7F7F8] hover:text-[#18181B]"
         onClick={() => navigateToWeek(-1)}
         title="Semana operacional anterior"
       >
@@ -53,12 +53,12 @@ export function OperationalWeekPicker() {
       </Button>
 
       <div className="flex items-center gap-2 px-1.5">
-        <CalendarDays className="h-4 w-4 text-purple-700 shrink-0" />
+        <CalendarDays className="h-3.5 w-3.5 text-[#63636B] shrink-0" />
         <div className="leading-tight">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-purple-700">
-            Semana Operacional (Fech. Qua)
+          <p className="text-[10px] font-medium uppercase tracking-wide text-[#63636B]">
+            Semana Qui–Qua
           </p>
-          <p className="text-xs font-bold text-purple-950">
+          <p className="text-xs font-semibold text-[#18181B] tabular-nums">
             {currentWeek.label}
           </p>
         </div>
@@ -68,7 +68,7 @@ export function OperationalWeekPicker() {
         type="button"
         variant="ghost"
         size="icon"
-        className="h-7 w-7 text-purple-900 hover:bg-purple-100"
+        className="h-7 w-7 text-[#63636B] hover:bg-[#F7F7F8] hover:text-[#18181B]"
         onClick={() => navigateToWeek(1)}
         title="Próxima semana operacional"
       >

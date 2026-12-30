@@ -29,23 +29,34 @@ model Insumo {
   consumosProducao OrdemProducaoInsumo[]
   movimentacoes    MovimentacaoEstoque[]
   complementos     Complemento[]
+  lotesCaixa       LoteCaixaProducao[]
 }
 
 model Compra {
-  id                 String   @id @default(cuid())
-  insumoId           String
-  insumo             Insumo   @relation(fields: [insumoId], references: [id])
+  id                 String    @id @default(cuid())
+  status             String    @default("ATIVA") // "ATIVA" | "ESTORNADA"
+  destinoEstoque     String    @default("COZINHA") // "COZINHA" | "LOJA"
+  insumoId           String?
+  insumo             Insumo?   @relation(fields: [insumoId], references: [id])
+  produtoId          String?
+  produto            Produto?  @relation(fields: [produtoId], references: [id])
   fornecedor         String
   notaFiscal         String?
-  quantidadeComprada Float    // Na unidade base do insumo (ex: 10000 para 1 caixa de 10L)
+  quantidadeComprada Float     // Na unidade base do insumo ou unidades do produto
   valorTotal         Float
-  custoUnitario      Float    // valorTotal / quantidadeComprada
-  dataCompra         DateTime @default(now())
+  custoUnitario      Float     // valorTotal / quantidadeComprada
+  statusPagamento    String    @default("PAGO") // "PAGO" | "PENDENTE"
+  dataVencimento     DateTime?
+  dataPagamento      DateTime?
+  dataCompra         DateTime  @default(now())
   observacoes        String?
-  createdAt          DateTime @default(now())
+  createdAt          DateTime  @default(now())
 
   @@index([dataCompra])
   @@index([insumoId])
+  @@index([produtoId])
+  @@index([statusPagamento])
+  @@index([status])
 }
 
 // ==========================================
@@ -68,6 +79,8 @@ model Produto {
   ordensProducao OrdemProducao[]
   itensVenda     ItemVenda[]
   movimentacoes  MovimentacaoEstoque[]
+  compras        Compra[]
+  lotesCaixaItens LoteCaixaItem[]
 }
 
 // ==========================================
@@ -130,6 +143,7 @@ model OrdemProducaoInsumo {
 model Venda {
   id             String      @id @default(cuid())
   codigo         String      @unique
+  idempotencyKey String?     @unique // Chave única contra clique duplo e CSV repetido
   status         String      @default("CONCLUIDA") // "CONCLUIDA" | "CANCELADA"
   cliente        String?
   canal          String      @default("BALCAO") // "BALCAO" | "IFOOD" | "LOJA_99_1" | "LOJA_99_2"
@@ -189,21 +203,30 @@ model ItemVendaComplemento {
 }
 
 // ==========================================
-// AUDITORIA / KARDEX UNIFICADO
+// AUDITORIA / KARDEX UNIFICADO (RASTREABILIDADE TOTAL)
 // ==========================================
 model MovimentacaoEstoque {
-  id         String   @id @default(cuid())
-  estagio    String   // "COZINHA" | "LOJA"
-  tipo       String   // "ENTRADA_COMPRA" | "SAIDA_PRODUCAO" | "ENTRADA_PRODUCAO" | "SAIDA_VENDA" | "AJUSTE"
-  insumoId   String?
-  insumo     Insumo?  @relation(fields: [insumoId], references: [id])
-  produtoId  String?
-  produto    Produto? @relation(fields: [produtoId], references: [id])
-  quantidade Float    // Positivo para entrada, negativo para saída
-  referencia String?  // ID da Compra, OP ou Venda
-  createdAt  DateTime @default(now())
+  id           String   @id @default(cuid())
+  estagio      String   // "COZINHA" | "LOJA"
+  tipo         String   // "ENTRADA_INICIAL" | "ENTRADA_COMPRA" | "SAIDA_PRODUCAO" | "ENTRADA_PRODUCAO" | "SAIDA_TRANSFERENCIA" | "ENTRADA_TRANSFERENCIA" | "SAIDA_VENDA" | "PERDA_DERRETIMENTO" | "CONSUMO_EQUIPE" | "CORTESIA" | "AJUSTE" | "ESTORNO"
+  setorOrigem  String   @default("SISTEMA") // "FORNECEDOR" | "COZINHA" | "LOJA" | "CLIENTE" | "CADASTRO_INICIAL" | "AJUSTE"
+  setorDestino String   @default("SISTEMA") // "COZINHA" | "LOJA" | "CLIENTE" | "PERDA" | "FORNECEDOR" | "AJUSTE"
+  insumoId     String?
+  insumo       Insumo?  @relation(fields: [insumoId], references: [id])
+  produtoId    String?
+  produto      Produto? @relation(fields: [produtoId], references: [id])
+  quantidade   Float    // Positivo para entrada, negativo para saída
+  unidade      String   @default("UN") // "ML" | "G" | "UN"
+  saldoAntes   Float    @default(0)
+  saldoDepois  Float    @default(0)
+  responsavel  String   @default("Sistema")
+  motivo       String   @default("")
+  referencia   String?  // Documento de origem (ID da Compra, OP, Venda, Transferência)
+  createdAt    DateTime @default(now())
 
   @@index([estagio, createdAt])
+  @@index([insumoId, createdAt])
+  @@index([produtoId, createdAt])
 }
 
 // ==========================================
@@ -242,18 +265,65 @@ model MovimentoCaixa {
 }
 
 model Despesa {
-  id             String       @id @default(cuid())
-  descricao      String
-  categoria      String       // "ALUGUEL" | "ENERGIA_AGUA" | "EQUIPE" | "MOTOBOY" | "MANUTENCAO" | "OUTROS"
-  valor          Float
-  formaPagamento String       // "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "BOLETO"
-  saiuDoCaixa    Boolean      @default(false) // true se paga com dinheiro da gaveta
-  caixaSessaoId  String?
-  caixaSessao    CaixaSessao? @relation(fields: [caixaSessaoId], references: [id])
-  dataDespesa    DateTime     @default(now())
-  observacoes    String?
-  createdAt      DateTime     @default(now())
+  id              String       @id @default(cuid())
+  status          String       @default("ATIVA") // "ATIVA" | "ESTORNADA"
+  descricao       String
+  categoria       String       // "ALUGUEL" | "ENERGIA_AGUA" | "EQUIPE" | "MOTOBOY" | "MANUTENCAO" | "OUTROS"
+  valor           Float
+  formaPagamento  String       // "DINHEIRO" | "PIX" | "CREDITO" | "DEBITO" | "BOLETO"
+  statusPagamento String       @default("PAGO") // "PAGO" | "PENDENTE"
+  dataVencimento  DateTime?
+  dataPagamento   DateTime?
+  saiuDoCaixa     Boolean      @default(false) // true se paga com dinheiro da gaveta
+  caixaSessaoId   String?
+  caixaSessao     CaixaSessao? @relation(fields: [caixaSessaoId], references: [id])
+  dataDespesa     DateTime     @default(now())
+  observacoes     String?
+  createdAt       DateTime     @default(now())
 
   @@index([dataDespesa])
   @@index([caixaSessaoId])
+  @@index([statusPagamento])
+  @@index([status])
+}
+
+// ==========================================
+// CONTROLE POR CAIXA 10L (LOTE MISTO COZINHA -> LOJA)
+// ==========================================
+model LoteCaixaProducao {
+  id                   String    @id @default(cuid())
+  codigo               String    @unique
+  insumoBaseId         String
+  insumoBase           Insumo    @relation(fields: [insumoBaseId], references: [id])
+  operador             String
+  status               String    @default("ABERTA") // "ABERTA" | "FECHADA" | "CANCELADA"
+  volumeCaixaMl        Float     @default(10000) // Ex: 10000 ml = 1 Caixa 10L
+  volumeAproveitadoMl  Float     @default(0)     // Soma de todos os produtos feitos desta caixa
+  perdaMl              Float     @default(0)     // volumeCaixaMl - volumeAproveitadoMl
+  perdaPercent         Float     @default(0)     // (perdaMl / volumeCaixaMl) * 100
+  totalProdutosGerados Int       @default(0)     // Quantidade total de produtos finais gerados
+  custoCaixa           Float     @default(0)     // Custo da caixa no momento da abertura
+  notaReferencia       String?   // NF ou lote de entrada opcional
+  observacoes          String?
+  abertaEm             DateTime  @default(now())
+  fechadaEm            DateTime?
+
+  itens LoteCaixaItem[]
+
+  @@index([status, abertaEm])
+  @@index([insumoBaseId])
+}
+
+model LoteCaixaItem {
+  id               String            @id @default(cuid())
+  loteCaixaId      String
+  loteCaixa        LoteCaixaProducao @relation(fields: [loteCaixaId], references: [id], onDelete: Cascade)
+  produtoId        String
+  produto          Produto           @relation(fields: [produtoId], references: [id])
+  quantidade       Int
+  volumeUnitarioMl Float
+  volumeTotalMl    Float
+  criadoEm         DateTime          @default(now())
+
+  @@index([loteCaixaId])
 }
